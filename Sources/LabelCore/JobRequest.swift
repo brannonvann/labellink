@@ -24,6 +24,8 @@ public struct JobRequest: Codable, Sendable {
     public var cut: CutMode?
     public var density: Int?
     public var tapeMm: Int?
+    public var trimLead: Bool?
+    public var hold: Bool?
     public var rawCut: [UInt8]?
     public init() {}
 
@@ -47,7 +49,7 @@ public struct JobRequest: Codable, Sendable {
         }
         for l in out where !l.fields.isEmpty { throw LabelError("A label still has an unfilled field: {{\(l.fields[0])}}.") }
         var job = PrintJob(labels: out, cut: cut, density: density, tapeMm: tapeMm)
-        job.rawCut = rawCut
+        job.rawCut = rawCut; job.trimLead = trimLead; job.hold = hold
         if let copies {
             guard (1...PrintJob.maxLabels).contains(copies) else { throw LabelError("Copies must be between 1 and \(PrintJob.maxLabels).") }
             if out.count == 1 {

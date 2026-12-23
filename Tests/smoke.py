@@ -27,7 +27,15 @@ try:
     stream = open(home + "/simulated.bin", "rb").read()
     assert stream.count(b"\x1b\x7b\x07\x4c") == 3, "three pages in one job"
     assert stream.count(b"\x1b\x7b\x07\x7b") == 1, "one job start"
-    assert b"\x1b\x7b\x07\x43\x01\x00\x01\x01" in stream, "cut at the end"
+    assert b"\x1b\x7b\x07\x43\x00\x00\x01\x01" in stream, "cut at the end"
+    # Holding: the next print continues the same job, and feed ends it.
+    starts = lambda: open(home + "/simulated.bin", "rb").read().count(b"\x1b\x7b\x07\x7b")
+    before = starts()
+    assert "waiting in the printer" in run("print", "H1", "--hold")
+    assert "waiting inside" in run("status")
+    run("print", "H2", "--hold")
+    assert starts() == before + 1, "second print joins the open job"
+    assert "waiting" not in run("feed")
     assert "24 mm tape, but 12 mm" in run("print", "x", "--tape", "24", ok=False)
     assert "Row 1" in run("print", "{{nope}}", "--set", "a=1", ok=False)
     png = home + "/p.png"

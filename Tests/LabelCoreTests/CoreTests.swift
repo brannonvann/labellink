@@ -22,6 +22,19 @@ final class ProtocolTests: XCTestCase {
             + head + [0x80, 0] + head + [0, 0] + head + [0, 0x80] + [0x0C])
     }
 
+    func testCutterBytes() {
+        func cut(_ m: CutMode, _ trim: Bool = false) -> [UInt8] { Array(LWProtocol.jobSetup(cut: m, density: 0, trimLead: trim)[20..<24]) }
+        XCTAssertEqual(cut(.each), [0, 1, 1, 1]); XCTAssertEqual(cut(.end), [0, 0, 1, 1])
+        XCTAssertEqual(cut(.each, true), [1, 1, 1, 1]); XCTAssertEqual(cut(.none), [0, 0, 0, 0])
+    }
+
+    func testDroppingBlankEnd() {
+        var b = Bitmap(width: 10, height: 2); b[4, 1] = true
+        XCTAssertEqual(b.droppingBlankEnd(atMost: 3, minimum: 1).width, 7)
+        XCTAssertEqual(b.droppingBlankEnd(atMost: 9, minimum: 1).width, 5)
+        XCTAssertEqual(b.droppingBlankEnd(atMost: 9, minimum: 8).width, 8)
+    }
+
     func testStatusFromRealPrinter() throws {
         // Captured from an LW-600P over Bluetooth, idle with a 12 mm cartridge.
         let raw = Array("@BDC ST\r\nST:00;ER:00;WR:00;RV:00;TW:03;TR:00;CT:00;OP:00;EI:00;".utf8) + [0xFF]

@@ -166,12 +166,14 @@ enum Tools {
              object(request.merging([
                 "cut": prop("string", "each: cut after every label (default). end: one strip, cut once. none: no cut.", ["enum": CutMode.allCases.map(\.rawValue)]),
                 "density": prop("integer", "Darkness from -5 to 5. Default 0.", ["minimum": -5, "maximum": 5]),
+                "hold": prop("boolean", "Keep the last label inside the printer until the next print pushes it out. Saves about 9 mm of tape per print when more prints will follow soon. It comes out by itself after 10 minutes, or with feed_tape."),
+                "trim_lead": prop("boolean", "Cut the blank lead off the first label as a loose piece. Default false: it stays on as extra right margin."),
                 "wait_seconds": prop("number", "How long to wait for the job. Default 50.", ["minimum": 0, "maximum": 600]),
              ]) { a, _ in a }), readOnly: false),
         tool("print_job", "Print job progress", "Progress of a job from print_labels. Without job_id, lists recent jobs.",
              object(["job_id": prop("integer", "Job number"), "wait_seconds": prop("number", "Wait up to this long for it to finish. Default 0.")]), readOnly: true),
         tool("cancel_print", "Stop a print job", "Stops a job. A label that was already sent still comes out.", object(["job_id": prop("integer", "Job number")], required: ["job_id"]), readOnly: false),
-        tool("feed_tape", "Feed tape", "Feeds a short piece of blank tape, and cuts it unless cut is false. Uses tape.", object(["cut": prop("boolean", "Default true")]), readOnly: false),
+        tool("feed_tape", "Feed tape", "Feeds a short piece of blank tape, and cuts it unless cut is false. If a label is being held in the printer, pushes that label out instead.", object(["cut": prop("boolean", "Default true")]), readOnly: false),
         tool("list_templates", "List templates", "Saved label designs, with the fields each one needs.", object([:]), readOnly: true),
         tool("save_template", "Save template", "Saves a design for reuse. Put {{field}} where values change. Replaces a template with the same name.",
              object(["name": prop("string", "Template name"), "design": label], required: ["name", "design"]), readOnly: false, destructive: true),
@@ -258,14 +260,14 @@ enum Tools {
 
     static func describe(_ r: ServiceReply) -> String {
         guard let s = r.status else { return "No status." }
-        return "\(r.printer ?? "Printer"): \(s.error.map { "error, \($0)" } ?? s.state). Tape: \(s.tapeMm.map { "\($0) mm" } ?? "none recognised")."
+        return "\(r.printer ?? "Printer"): \(s.error.map { "error, \($0)" } ?? s.state). Tape: \(s.tapeMm.map { "\($0) mm" } ?? "none recognised")." + (r.holding == true ? " A printed label is waiting inside." : "")
     }
     static func describe(_ j: JobRecord) -> String {
         let what: String
         switch j.state {
         case .queued: what = "waiting"
         case .printing: what = "printing, \(j.sent) of \(j.total) sent"
-        case .done: what = "printed \(j.total) label(s)" + (j.tapeMm.map { " on \($0) mm tape" } ?? "")
+        case .done: what = "printed \(j.total) label(s)" + (j.tapeMm.map { " on \($0) mm tape" } ?? "") + (j.message.map { ". \($0)" } ?? "")
         case .failed: what = "failed. \(j.message ?? "")"
         case .cancelled: what = "stopped after \(j.sent) of \(j.total)"
         }

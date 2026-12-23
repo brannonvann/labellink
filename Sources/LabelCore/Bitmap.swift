@@ -89,6 +89,15 @@ public struct Bitmap: Equatable, Sendable {
         return out
     }
 
+    /// Drops up to `atMost` blank columns at the right end.
+    public func droppingBlankEnd(atMost: Int, minimum: Int) -> Bitmap {
+        var w = width
+        while w > max(minimum, width - atMost), !(0..<height).contains(where: { self[w - 1, $0] }) { w -= 1 }
+        var out = Bitmap(width: w, height: height)
+        out.draw(self, x: 0, y: 0)
+        return out
+    }
+
     /// Runs a CoreGraphics drawing and thresholds it. Origin is bottom-left as usual in CG.
     static func drawing(width: Int, height: Int, threshold: UInt8 = 140, _ body: (CGContext) -> Void) -> Bitmap {
         var out = Bitmap(width: width, height: height)

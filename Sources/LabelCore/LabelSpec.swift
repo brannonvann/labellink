@@ -151,6 +151,10 @@ public struct PrintJob: Codable, Equatable, Sendable {
     public var density: Int?
     /// Refuse to print unless this tape is loaded.
     public var tapeMm: Int?
+    /// Cut the blank lead off the first label and throw it away, as Epson's software does.
+    public var trimLead: Bool?
+    /// Leave the last label in the printer; the next print pushes it out, so no blank tape is used between jobs.
+    public var hold: Bool?
     public var rawCut: [UInt8]?
 
     public init(labels: [LabelSpec], cut: CutMode? = nil, density: Int? = nil, tapeMm: Int? = nil) {

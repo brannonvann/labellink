@@ -15,6 +15,7 @@ struct LabelRow: Identifiable, Equatable {
     @Published var rows = [LabelRow()]
     @Published var cut: CutMode = .each
     @Published var density = 0
+    @Published var hold = false
     @Published var message: String?
 
     var fields: [String] { design.fields }
@@ -32,7 +33,9 @@ struct LabelRow: Identifiable, Equatable {
     func job() throws -> PrintJob {
         let used = usedRows
         guard !used.isEmpty else { throw LabelError("Type at least one label first.") }
-        return PrintJob(labels: try used.map(label), cut: cut, density: density)
+        var job = PrintJob(labels: try used.map(label), cut: cut, density: density)
+        job.hold = hold
+        return job
     }
 
     /// Each line becomes a label. A header row naming this design's fields makes it a table instead.
@@ -166,6 +169,11 @@ struct MainView: View {
                 Text("Don't cut").tag(CutMode.none)
             }.fixedSize()
             Stepper("Darkness \(doc.density > 0 ? "+" : "")\(doc.density)", value: $doc.density, in: -5...5).fixedSize()
+            Toggle("Hold last label", isOn: $doc.hold)
+                .help("Saves tape: the last label waits in the printer until your next print pushes it out, for up to 10 minutes")
+            if service.openJob != nil && !service.jobs.contains(where: { !$0.isFinished }) {
+                Button("Eject held label") { Task { do { _ = try await service.release() } catch { doc.message = error.localizedDescription } } }
+            }
             if let m = doc.message { Text(m).foregroundStyle(.secondary).lineLimit(2) }
             Spacer()
             if let j = service.jobs.first {

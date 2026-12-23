@@ -13,7 +13,7 @@ labellink \(version) - print labels on an Epson LW-600P over Bluetooth
   labellink print --template NAME        fill a saved template (with --csv, --set or --sequence)
   labellink print --file job.json        full control; "-" reads standard input
   labellink preview ... -o out.png       same options as print, but makes a picture
-  labellink feed [--no-cut]              feed blank tape
+  labellink feed [--no-cut]              feed blank tape, or push out a held label
   labellink jobs | cancel ID             recent jobs, or stop one
   labellink templates                    list saved templates
   labellink template save NAME FILE.json | show NAME | delete NAME
@@ -31,12 +31,14 @@ Options for print and preview
   --csv FILE           one label per row; {{column}} in TEXT is filled in
   --set name=value     value for a {{name}} field (repeatable)
   --sequence 001:10    ten labels, {{n}} = 001 to 010
+  --hold               keep the last label in the printer until the next print, to save tape
+  --trim-lead          cut the blank lead off the first label
   --copies N  --cut each|end|none  --density -5..5  --tape MM
 """
 
 struct Arguments {
     var words: [String] = [], options: [String: [String]] = [:]
-    static let flags: Set<String> = ["bold", "italic", "inverted", "mirror", "dither", "no-cut", "http", "help", "json"]
+    static let flags: Set<String> = ["bold", "italic", "inverted", "mirror", "dither", "no-cut", "http", "help", "json", "hold", "trim-lead"]
     static let valued: Set<String> = ["qr", "barcode", "type", "image", "font", "size", "align", "border", "length", "margin", "flag", "csv", "set",
                                       "sequence", "copies", "cut", "density", "tape", "template", "file", "o", "port", "allow-origin"]
     init(_ a: [String]) throws {
@@ -114,6 +116,7 @@ func jobFromArguments(_ a: Arguments) throws -> PrintJob {
             r.sequence = .init(start: String(p[0]), count: n)
         }
     }
+    if a.has("hold") { r.hold = true }; if a.has("trim-lead") { r.trimLead = true }
     if let v = try a.int("copies") { r.copies = v }
     if let v = try a.choice("cut", CutMode.self) { r.cut = v }
     if let v = try a.int("density") { r.density = v }

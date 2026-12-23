@@ -13,6 +13,14 @@ import SwiftUI
     @Published private(set) var isConnecting = false
     @Published private(set) var jobs: [JobRecord] = []
 
+    /// Setup bytes of a job left open so its last label can wait in the printer.
+    /// The printer ends an open job when the connection drops, so the connection is kept too.
+    @Published private(set) var openJob: [UInt8]?
+    private var heldLink: PrinterLink?
+    private var holdCount = 0
+    /// A forgotten label comes out by itself after this long.
+    static let holdSeconds = 600.0
+
     private var cancelled: Set<Int> = []
     private var nextID = 1
     private var busy = false
@@ -30,6 +38,11 @@ import SwiftUI
         isConnecting = true
         defer { isConnecting = false }
         do {
+            if let held = heldLink {
+                heldLink = nil
+                if held.isOpen { return try await use(held, body) }
+                openJob = nil // switched off meanwhile
+            }
             let link: PrinterLink
             if ProcessInfo.processInfo.environment["LABELLINK_SIMULATE"] == "1" { link = SimulatedLink() } else {
                 let d = try await PrinterFinder.find()
@@ -37,24 +50,56 @@ import SwiftUI
                 PrinterFinder.remember(d)
             }
             try await link.open()
-            printerName = link.name; isConnecting = false; problem = nil
-            do { let r = try await body(link); await link.close(); return r } catch { await link.close(); throw error }
+            printerName = link.name
+            return try await use(link, body)
         } catch { problem = error.localizedDescription; throw error }
+    }
+
+    private func use<T>(_ link: PrinterLink, _ body: (PrinterLink) async throws -> T) async throws -> T {
+        isConnecting = false; problem = nil
+        do {
+            let r = try await body(link)
+            if openJob == nil { await link.close() } else { heldLink = link; releaseLater() }
+            return r
+        } catch { openJob = nil; await link.close(); throw error }
+    }
+
+    private func releaseLater() {
+        holdCount += 1
+        let mine = holdCount
+        Task {
+            await pause(Self.holdSeconds)
+            if mine == holdCount, openJob != nil { _ = try? await release() }
+        }
+    }
+
+    /// Pushes out the label waiting in the printer.
+    func release() async throws -> PrinterStatus {
+        guard openJob != nil else { throw LabelError("No label is waiting in the printer.") }
+        return try await feed(cut: true)
     }
 
     private func read(_ link: PrinterLink) async throws -> PrinterStatus {
         let s = try await link.status()
+        if UserDefaults.standard.bool(forKey: "debugLog"), s != status { log(s.raw) }
         status = s
         if let t = s.tapeMm { UserDefaults.standard.set(t, forKey: "tapeMm") }
         return s
     }
 
+    private func log(_ text: String) {
+        let u = AppPaths.support.appendingPathComponent("debug.log")
+        if !FileManager.default.fileExists(atPath: u.path) { FileManager.default.createFile(atPath: u.path, contents: nil) }
+        if let h = try? FileHandle(forWritingTo: u) { h.seekToEndOfFile(); h.write(Data("\(Date().ISO8601Format()) \(text)\n".utf8)); try? h.close() }
+    }
+
     private func requireReady(_ link: PrinterLink) async throws -> PrinterStatus {
         var s = try await read(link)
-        for _ in 0..<20 where s.isBusy { await pause(0.5); s = try await read(link) }
+        // An open job always counts as "printing".
+        for _ in 0..<20 where s.isBusy && openJob == nil { await pause(0.5); s = try await read(link) }
         if let e = s.error { throw LabelError("The printer reports: \(e).") }
         if s.tapeMm == nil { throw LabelError("No tape cartridge was recognised in the printer.") }
-        if !s.isReady { throw LabelError("The printer is busy (\(s.state)).") }
+        if !s.isReady && openJob == nil { throw LabelError("The printer is busy (\(s.state)).") }
         return s
     }
 
@@ -63,7 +108,9 @@ import SwiftUI
     func feed(cut: Bool) async throws -> PrinterStatus {
         try await exclusively { link in
             _ = try await self.requireReady(link)
-            try await link.write(LWProtocol.feed(cut: cut))
+            // Ending an open job pushes out the label that was waiting, and cuts it.
+            try await link.write(self.openJob != nil ? LWProtocol.endJob : LWProtocol.feed(cut: cut))
+            self.openJob = nil
             await pause(0.6)
             var s = try await self.read(link)
             for _ in 0..<20 where s.isBusy { await pause(0.5); s = try await self.read(link) }
@@ -99,12 +146,22 @@ import SwiftUI
                 if let wanted = job.tapeMm, wanted != tape {
                     throw LabelError("This job is for \(wanted) mm tape, but \(tape) mm is loaded.")
                 }
-                var pages: [[UInt8]] = []
+                let setup = LWProtocol.jobSetup(cut: job.cut ?? .each, density: job.density ?? 0, trimLead: job.trimLead ?? false, rawCut: job.rawCut)
+                let continues = self.openJob == setup
+                var pages: [[UInt8]] = [], dots = 0
                 for (i, l) in labels.enumerated() {
-                    pages.append(i > 0 && l == labels[i - 1] ? pages[i - 1] : LWProtocol.page(try Renderer.render(l, tapeMm: tape).bitmap))
+                    var b = try Renderer.render(l, tapeMm: tape).bitmap
+                    // The blank tape between head and cutter already is this label's right margin.
+                    if i == 0 && !continues && job.trimLead != true && l.mirror != true && l.rotate180 != true {
+                        b = b.droppingBlankEnd(atMost: Tape.dots(fromMm: l.marginMm ?? 2), minimum: Tape.dots(fromMm: Renderer.minLengthMm))
+                    }
+                    dots += b.width
+                    pages.append(LWProtocol.page(b))
                 }
                 self.update(id) { $0.state = .printing; $0.tapeMm = tape }
-                try await link.write(LWProtocol.jobSetup(cut: job.cut ?? .each, density: job.density ?? 0, rawCut: job.rawCut))
+                // Otherwise the setup ends the open job first, which pushes its label out.
+                if !continues { try await link.write(setup) }
+                self.openJob = setup
                 for p in pages {
                     if self.cancelled.contains(id) { break }
                     try await link.write(p)
@@ -112,8 +169,16 @@ import SwiftUI
                     let now = try await self.read(link)
                     if let e = now.error { throw LabelError("The printer stopped: \(e).") }
                 }
-                try await link.write(LWProtocol.endJob)
-                try await self.waitUntilPrinted(link, count: pages.count)
+                if job.hold == true {
+                    // The printer won't say when it's done while the job is open, so allow for its speed.
+                    await pause(1 + Tape.mm(fromDots: dots) / 6)
+                    if let e = try await self.read(link).error { throw LabelError("The printer stopped: \(e).") }
+                    self.update(id) { $0.message = "The last label is waiting in the printer." }
+                } else {
+                    try await link.write(LWProtocol.endJob)
+                    self.openJob = nil
+                    try await self.waitUntilPrinted(link, count: pages.count)
+                }
             }
             update(id) { $0.state = cancelled.contains(id) && $0.sent < $0.total ? .cancelled : .done }
         } catch {
@@ -167,7 +232,7 @@ import SwiftUI
             case .show: NotificationCenter.default.post(name: .showWindow, object: nil)
             }
         } catch { return ServiceReply(error: error.localizedDescription) }
-        out.status = status; out.printer = printerName
+        out.status = status; out.printer = printerName; out.holding = openJob != nil
         return out
     }
 

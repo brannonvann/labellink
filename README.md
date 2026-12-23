@@ -27,6 +27,14 @@ git clone https://github.com/brannonvann/labellink && cd labellink
 
 You don't need to pair the printer first. The tape width is read from the cartridge. The app sits in the menu bar when its window is closed.
 
+## Less wasted tape
+
+The cutter sits about 9 mm past the print head, so there is always a little blank tape before a new print. Epson's software feeds and cuts it off every time. labellink doesn't:
+
+- **The blank stays on the first label** of a job as extra right margin, so there's no loose piece. Want it cut off anyway? Use `--trim-lead`.
+- **Labels in one job follow each other** with no blank between them.
+- **Hold last label** (in the app, or `--hold`) keeps the last label inside the printer. Your next print pushes it out, so separate prints waste nothing between them. It comes out by itself after 10 minutes, or press **Eject held label**. Phones can't connect while a label is held.
+
 ## Command line
 
 The tool is inside the app. An alias makes it handy:

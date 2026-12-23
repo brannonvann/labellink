@@ -34,7 +34,7 @@ Give the labels in **one** of these ways:
 
 A blank value leaves that part out of its label. A missing one stops the job before anything prints.
 
-Options: `copies` (of the whole set), `cut` (`each`, `end` or `none`), `density` (-5 to 5), `tape_mm` (refuse to print on any other tape). A job can hold 200 labels.
+Options: `copies` (of the whole set), `cut` (`each`, `end` or `none`), `density` (-5 to 5), `tape_mm` (refuse to print on any other tape), `hold` (keep the last label in the printer for the next print), `trim_lead` (cut the blank lead off the first label). A job can hold 200 labels.
 
 ## A label
 

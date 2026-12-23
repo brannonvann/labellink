@@ -31,6 +31,8 @@ public struct ServiceReply: Codable, Sendable {
     public var error: String?
     public var status: PrinterStatus?
     public var printer: String?
+    /// A printed label is still inside the printer.
+    public var holding: Bool?
     public var job: JobRecord?
     public var jobs: [JobRecord]?
     public init() {}

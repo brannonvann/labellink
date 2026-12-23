@@ -21,11 +21,13 @@ public enum LWProtocol {
     static func le16(_ v: Int) -> [UInt8] { [UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF)] }
     static func le32(_ v: Int) -> [UInt8] { le16(v & 0xFFFF) + le16((v >> 16) & 0xFFFF) }
 
-    public static func jobSetup(cut: CutMode, density: Int, rawCut: [UInt8]? = nil) -> [UInt8] {
+    public static func jobSetup(cut: CutMode, density: Int, trimLead: Bool = false, rawCut: [UInt8]? = nil) -> [UInt8] {
+        // Cut off the blank lead, cut between labels, cut at the end, always 1.
+        let lead: UInt8 = trimLead ? 1 : 0
         let cutBytes: [UInt8]
         switch cut {
-        case .each: cutBytes = [1, 1, 1, 1]
-        case .end: cutBytes = [1, 0, 1, 1]
+        case .each: cutBytes = [lead, 1, 1, 1]
+        case .end: cutBytes = [lead, 0, 1, 1]
         case .none: cutBytes = [0, 0, 0, 0]
         }
         return endJob + frame("{", [0, 0, 0x53, 0x54]) + frame("C", rawCut ?? cutBytes)

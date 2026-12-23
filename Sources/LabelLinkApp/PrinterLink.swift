@@ -5,6 +5,7 @@ import LabelCore
 /// A connection to a printer. The simulator implements it too, so everything above can be tested without tape.
 @MainActor protocol PrinterLink: AnyObject {
     var name: String { get }
+    var isOpen: Bool { get }
     func open() async throws
     func write(_ bytes: [UInt8]) async throws
     func status() async throws -> PrinterStatus
@@ -30,6 +31,7 @@ func pause(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(
     private var pending = 0
     private var writeError: IOReturn = kIOReturnSuccess
     var name: String { device.name ?? "LW-600P" }
+    var isOpen: Bool { channel != nil && !isClosed }
 
     init(_ device: IOBluetoothDevice) { self.device = device }
 
@@ -155,17 +157,20 @@ func pause(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(
 /// Used with LABELLINK_SIMULATE=1. Records what would have been sent.
 @MainActor final class SimulatedLink: PrinterLink {
     let name = "Simulated LW-600P"
+    let isOpen = true
     static var polls = 0
+    static var jobOpen = false
     func open() async throws {}
     func write(_ bytes: [UInt8]) async throws {
         let u = AppPaths.support.appendingPathComponent("simulated.bin")
         if let h = try? FileHandle(forWritingTo: u) { h.seekToEndOfFile(); h.write(Data(bytes)); try? h.close() } else { try Data(bytes).write(to: u) }
-        if bytes.contains(0x0C) { Self.polls = 2; await pause(0.2) }
+        if bytes.last == 0x0C { Self.jobOpen = true; await pause(0.2) }
+        if bytes == LWProtocol.endJob { Self.jobOpen = false; Self.polls = 2 }
     }
     func status() async throws -> PrinterStatus {
         Self.polls = max(0, Self.polls - 1)
         let tape = ProcessInfo.processInfo.environment["LABELLINK_SIMULATE_TAPE"] ?? "03"
-        return PrinterStatus.parseLast(in: Array("@BDC ST\r\nST:\(Self.polls > 0 ? "02" : "00");ER:00;TW:\(tape);".utf8) + [0xFF])!
+        return PrinterStatus.parseLast(in: Array("@BDC ST\r\nST:\(Self.jobOpen || Self.polls > 0 ? "02" : "00");ER:00;TW:\(tape);".utf8) + [0xFF])!
     }
-    func close() async {}
+    func close() async { Self.jobOpen = false }
 }
