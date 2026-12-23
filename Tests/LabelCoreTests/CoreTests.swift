@@ -18,8 +18,12 @@ final class ProtocolTests: XCTestCase {
         b[2, 0] = true; b[0, 8] = true
         let p = LWProtocol.page(b)
         let head: [UInt8] = [0x1B, 0x2E, 0, 0, 0, 1, 9, 0]
-        XCTAssertEqual(p, LWProtocol.frame("L", [3, 0, 0, 0]) + LWProtocol.frame("T", [0, 0])
-            + head + [0x80, 0] + head + [0, 0] + head + [0, 0x80] + [0x0C])
+        var expected: [UInt8] = LWProtocol.frame("L", [3, 0, 0, 0])
+        expected += LWProtocol.frame("T", [0, 0])
+        let columns: [[UInt8]] = [[0x80, 0], [0, 0], [0, 0x80]]
+        for c in columns { expected += head; expected += c }
+        expected.append(0x0C)
+        XCTAssertEqual(p, expected)
     }
 
     func testCutterBytes() {
