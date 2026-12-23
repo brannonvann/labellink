@@ -676,41 +676,51 @@ struct PartsOverlay: View {
 
     var body: some View {
         GeometryReader { g in
-            let k = g.size.width / Double(label.bitmap.width)
+            let k: Double = g.size.width / Double(label.bitmap.width)
             ZStack(alignment: .topLeading) {
                 Color.clear
-                ForEach(label.parts.filter { visible.indices.contains($0.index) }, id: \.self) { p in
-                    let i = visible[p.index]
-                    RoundedRectangle(cornerRadius: 3)
-                        .stroke(Color.accentColor.opacity(doc.selected == i && doc.design.elements.count > 1 || dragged == p ? 1 : hovered == i ? 0.45 : 0), lineWidth: 2)
-                        .frame(width: Double(p.width) * k + 6, height: g.size.height - 6)
-                        .offset(x: Double(p.x) * k - 3 + (dragged == p ? offset : 0), y: 3)
-                }
+                ForEach(shown, id: \.self) { p in outline(p, k, g.size.height) }
             }
             .contentShape(Rectangle())
-            .onContinuousHover { phase in
-                if case .active(let at) = phase { hovered = part(at.x / k).map { visible[$0.index] } } else { hovered = nil }
-            }
-            .gesture(DragGesture(minimumDistance: 0).onChanged { v in
-                if abs(v.translation.width) > 5 || dragged != nil { dragged = part(v.startLocation.x / k); offset = v.translation.width }
-            }.onEnded { v in
-                if let p = part(v.startLocation.x / k) {
-                    if dragged == nil { pick(visible[p.index]) } else if let to = label.place(p, movedBy: v.translation.width / k), visible.indices.contains(to) {
-                        doc.movePart(visible[p.index], to: visible[to])
-                    }
-                }
-                dragged = nil; offset = 0
-            })
+            .onContinuousHover { phase in hover(phase, k) }
+            .gesture(DragGesture(minimumDistance: 0).onChanged { moved($0, k) }.onEnded { ended($0, k) })
             .contextMenu {
                 if let h = hovered ?? doc.selected { Button("Remove") { doc.removePart(h) }.disabled(doc.design.elements.count == 1) }
             }
         }
     }
 
+    private var shown: [RenderedLabel.Part] { label.parts.filter { visible.indices.contains($0.index) } }
+
+    private func outline(_ p: RenderedLabel.Part, _ k: Double, _ height: Double) -> some View {
+        let i = visible[p.index]
+        let isMarked = dragged == p || (doc.selected == i && doc.design.elements.count > 1)
+        let opacity: Double = isMarked ? 1 : hovered == i ? 0.45 : 0
+        let width: Double = Double(p.width) * k + 6
+        let x: Double = Double(p.x) * k - 3 + (dragged == p ? offset : 0)
+        return RoundedRectangle(cornerRadius: 3).stroke(Color.accentColor.opacity(opacity), lineWidth: 2)
+            .frame(width: width, height: height - 6).offset(x: x, y: 3)
+    }
+
+    private func hover(_ phase: HoverPhase, _ k: Double) {
+        if case .active(let at) = phase { hovered = part(at.x / k).map { visible[$0.index] } } else { hovered = nil }
+    }
+    private func moved(_ v: DragGesture.Value, _ k: Double) {
+        guard abs(v.translation.width) > 5 || dragged != nil else { return }
+        dragged = part(v.startLocation.x / k)
+        offset = v.translation.width
+    }
+    private func ended(_ v: DragGesture.Value, _ k: Double) {
+        defer { dragged = nil; offset = 0 }
+        guard let p = part(v.startLocation.x / k) else { return }
+        if dragged == nil { return pick(visible[p.index]) }
+        if let to = label.place(p, movedBy: v.translation.width / k), visible.indices.contains(to) { doc.movePart(visible[p.index], to: visible[to]) }
+    }
+
     /// The part at a position in dots, or the nearest one.
     private func part(_ x: Double) -> RenderedLabel.Part? {
         func distance(_ p: RenderedLabel.Part) -> Double { max(Double(p.x) - x, x - Double(p.x + p.width), 0) }
-        return label.parts.filter { visible.indices.contains($0.index) }.min { distance($0) < distance($1) }
+        return shown.min { distance($0) < distance($1) }
     }
 }
 
