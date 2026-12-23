@@ -35,6 +35,8 @@ The cutter sits about 9 mm past the print head, so there is always a little blan
 - **Labels in one job follow each other** with no blank between them.
 - **Hold last label** (in the app, or `--hold`) keeps the last label inside the printer. Your next print pushes it out, so separate prints waste nothing between them. It comes out by itself after 10 minutes, or press **Eject held label**. Phones can't connect while a label is held.
 
+The printer itself won't make a label shorter than about 20 mm. It adds blank ends to anything shorter, and the preview tells you so.
+
 ## Command line
 
 The tool is inside the app. An alias makes it handy:

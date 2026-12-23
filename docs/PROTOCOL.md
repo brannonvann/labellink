@@ -39,13 +39,13 @@ Worked out from printed tape:
 | 3 | `01`: cut after the last label. With `00` the tape is still fed to the cutter, but not cut (checked). |
 | 4 | `01` in every published variant except "no cut", which is all zeros |
 
-Epson's software always sets byte 1. labellink sends `00` unless asked to trim. With byte 1 set, the printer pads a very short label to about 20 mm instead of cutting the lead off.
+Epson's software always sets byte 1. labellink sends `00` unless asked to trim. The printer pads a label under about 20 mm to that length, centred (seen with 10 and 14 mm labels). On the first label of a job the untrimmed lead counts towards it.
 
 The lead is the tape between print head and cutter, about 8.5 mm measured from a photo.
 
 ### Holding the last label
 
-`@` is what feeds the last label out to the cutter. Leave it out and the job stays open: more labels can be sent later, and each pushes out the one before. While a job is open the status stays `02` (printing). The printer ends the job by itself when the Bluetooth connection drops, so labellink keeps the connection while a label is held.
+`@` is what feeds the last label out to the cutter. Leave it out and the job stays open: more labels can be sent later, and each pushes out the one before (checked). While a job is open the status stays `02` (printing). The printer ends the job by itself when the Bluetooth connection drops, so labellink keeps the connection while a label is held.
 
 ## Status (checked)
 

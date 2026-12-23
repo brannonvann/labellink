@@ -22,6 +22,8 @@ public enum Renderer {
     public static let maxLengthMm = 1000.0
     /// The printer's own software never sends anything shorter.
     public static let minLengthMm = 10.0
+    /// Labels shorter than this are centred on a piece about this long by the printer itself.
+    public static let paddedLengthMm = 20.0
     public static let defaultFont = "Helvetica Neue"
 
     public static func render(_ spec: LabelSpec, tapeMm: Int) throws -> RenderedLabel {
@@ -93,6 +95,9 @@ public enum Renderer {
         }
         var out = Bitmap(width: total, height: height)
         for i in 0..<sections { out.draw(section, x: margin + i * (sectionWidth + wrap), y: 0) }
+        if Tape.mm(fromDots: total) < paddedLengthMm - 0.5 {
+            ctx.warnings.append("The printer adds blank ends to short labels: this one comes out about \(Int(paddedLengthMm)) mm long.")
+        }
         if spec.rotate180 == true { out = out.rotated(quarterTurns: 2) }
         if spec.mirror == true { out = out.mirrored() }
         return RenderedLabel(bitmap: out, tapeMm: tapeMm, warnings: ctx.warnings)
