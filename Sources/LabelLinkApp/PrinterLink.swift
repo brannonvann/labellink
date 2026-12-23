@@ -221,7 +221,7 @@ func pause(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(
     static var stopAfter = ProcessInfo.processInfo.environment["LABELLINK_SIMULATE_STOP"].flatMap(Int.init)
     static var isStopped = false
     static var jobOpen = false
-    func open() async throws { if Date() < Self.onAt { throw PrinterUnreachable(errorDescription: "Can't reach the simulated printer.") } }
+    func open() async throws { let on = Self.onAt; if Date() < on { throw PrinterUnreachable(errorDescription: "Can't reach the simulated printer.") } }
     func write(_ bytes: [UInt8]) async throws {
         let u = AppPaths.support.appendingPathComponent("simulated.bin")
         if let h = try? FileHandle(forWritingTo: u) { h.seekToEndOfFile(); h.write(Data(bytes)); try? h.close() } else { try Data(bytes).write(to: u) }
