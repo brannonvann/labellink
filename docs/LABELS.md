@@ -34,7 +34,7 @@ Give the labels in **one** of these ways:
 
 A blank value leaves that part out of its label. A missing one stops the job before anything prints.
 
-Options: `copies` (of the whole set), `cut` (`each`, `end` or `none`), `density` (-5 to 5), `tape_mm` (refuse to print on any other tape), `hold` (keep the last label in the printer for the next print), `trim_lead` (cut the blank lead off the first label). A job can hold 200 labels.
+Options: `copies` (of the whole set), `cut` (`each`, `strip` for one strip with dashed lines to cut by hand, `end` for one strip cut once, or `none`), `density` (-5 to 5), `tape_mm` (refuse to print on any other tape), `hold` (keep the last label in the printer for the next print), `lead` (the blank before a new print: `even` ends on the first label, only on its `right`, or `cut` off). A job can hold 200 labels.
 
 ## A label
 
@@ -42,7 +42,7 @@ Options: `copies` (of the whole set), `cut` (`each`, `end` or `none`), `density`
 | --- | --- | --- |
 | `elements` | | parts, laid out left to right |
 | `length_mm` | as needed | exact length; text shrinks to fit |
-| `min_length_mm` | 10 | shortest length |
+| `min_length_mm` | 20 | shortest length; 3 in a strip |
 | `margin_mm`, `gap_mm` | 2, 2 | blank ends, and space between parts |
 | `align` | `center` | `left`, `center` or `right`, when there's room to spare |
 | `border` | `none` | `line`, `thick`, `rounded`, `double` |

@@ -108,7 +108,8 @@ final class RenderTests: XCTestCase {
     }
 
     func testFlagRepeatsContentUnmirrored() throws {
-        let one = try render([.text("eth0")]) { $0.marginMm = 0; $0.minLengthMm = 10 }
+        var single = LabelSpec([.text("eth0")]); single.marginMm = 0
+        let one = try Renderer.render(single, tapeMm: 12, placement: .strip)
         let flag = try render([.text("eth0")]) { $0.marginMm = 0; $0.flagWrapMm = 20 }
         let w = one.bitmap.width, wrap = Tape.dots(fromMm: 20)
         XCTAssertEqual(flag.bitmap.width, 2 * w + wrap)
@@ -123,6 +124,53 @@ final class RenderTests: XCTestCase {
         img.imageBase64 = Bitmap.png(try render([.text("logo")]).previewImage()!)!.base64EncodedString()
         XCTAssertFalse(try render([stack, side, img]).bitmap.isBlank)
         XCTAssertThrowsError(try render([.text("  ")]))
+    }
+}
+
+final class PlanTests: XCTestCase {
+    /// Blank columns at the left and right end.
+    func ends(_ b: Bitmap) -> (Int, Int) {
+        func blank(_ x: Int) -> Bool { !(0..<b.height).contains { b[x, $0] } }
+        return ((0..<b.width).prefix { blank($0) }.count, (0..<b.width).reversed().prefix { blank($0) }.count)
+    }
+    func plan(_ texts: [String], cut: CutMode = .each, lead: Lead? = nil, continuing: Bool = false, _ f: (inout LabelSpec) -> Void = { _ in }) throws -> PrintPlan {
+        var j = PrintJob(labels: texts.map { var s = LabelSpec([.text($0)]); f(&s); return s }, cut: cut)
+        j.lead = lead
+        return try PrintPlan(j, tapeMm: 12, continuing: continuing)
+    }
+
+    func testFirstLabelCountsTheLead() throws {
+        let p = try plan(["Kitchen", "Kitchen"])
+        let (l, r) = ends(p.pieces[0].bitmap)
+        XCTAssertGreaterThanOrEqual(r, Tape.leadDots); XCTAssertLessThanOrEqual(abs(l - r), 6)
+        XCTAssertEqual(p.pages[0].width, p.pieces[0].bitmap.width - Tape.leadDots)
+        XCTAssertLessThan(p.pieces[1].bitmap.width, p.pieces[0].bitmap.width)
+        XCTAssertEqual(try plan(["Kitchen"], continuing: true).pieces[0].bitmap, p.pieces[1].bitmap)
+        XCTAssertLessThan(try plan(["Kitchen"], lead: .right).tapeUsedMm, try plan(["Kitchen"]).tapeUsedMm)
+    }
+
+    func testLeadStaysOnTheRightWhenTurned() throws {
+        for change in [{ (s: inout LabelSpec) in s.rotate180 = true }, { s in s.mirror = true }, { s in s.rotate180 = true; s.mirror = true }] {
+            let p = try plan(["Kitchen"], lead: .right, change)
+            XCTAssertGreaterThanOrEqual(ends(p.pieces[0].bitmap).1, Tape.leadDots)
+            XCTAssertEqual(p.pages[0].width, p.pieces[0].bitmap.width - Tape.leadDots)
+        }
+    }
+
+    func testFixedLengthIncludesTheLead() throws {
+        let p = try plan(["Hi", "Hi"]) { $0.lengthMm = 40 }
+        XCTAssertEqual(p.pieces[0].lengthMm, 40, accuracy: 0.2); XCTAssertEqual(p.pieces[1].lengthMm, 40, accuracy: 0.2)
+        XCTAssertEqual(try plan(["Hi"]) { $0.lengthMm = 12 }.pieces[0].warnings.count, 1)
+    }
+
+    func testStripPacksTinyLabels() throws {
+        let p = try plan(["1", "2", "3"], cut: .strip)
+        XCTAssertEqual(p.pages.count, 1); XCTAssertLessThan(p.pieces[0].lengthMm, 30)
+        XCTAssertLessThan(p.tapeUsedMm, try plan(["1", "2", "3"]).tapeUsedMm)
+        var j = PrintJob(labels: [LabelSpec([.text("x")])], cut: .strip); j.hold = true
+        XCTAssertThrowsError(try PrintPlan(j, tapeMm: 12))
+        let long = try plan((1...60).map { "Long label number \($0)" }, cut: .strip)
+        XCTAssertGreaterThan(long.pages.count, 1); XCTAssertTrue(long.pieces.allSatisfy { $0.lengthMm <= 1000.1 })
     }
 }
 

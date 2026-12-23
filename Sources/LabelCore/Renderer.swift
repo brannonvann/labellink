@@ -4,10 +4,14 @@ import Foundation
 import ImageIO
 
 public struct RenderedLabel: Sendable {
-    /// Exactly what is sent to the print head.
+    /// The whole piece of tape, blank ends included.
     public var bitmap: Bitmap
     public var tapeMm: Int
     public var warnings: [String]
+    /// Columns at the right end that are already past the print head, so they aren't sent.
+    public var leadDots = 0
+    /// What goes to the printer.
+    public var page: Bitmap { bitmap.droppingBlankEnd(atMost: leadDots, minimum: 1) }
     public var lengthMm: Double { Tape.mm(fromDots: bitmap.width) }
 
     /// Preview that includes the tape edge the print head can't reach.
@@ -18,15 +22,23 @@ public struct RenderedLabel: Sendable {
     public func previewPNG(scale: Int = 4) -> Data? { previewImage(scale: scale).flatMap(Bitmap.png) }
 }
 
+/// Where a label falls in a job, which decides its blank ends and shortest length.
+public enum Placement: Hashable, Sendable {
+    /// Starts a job, so the blank lead is at its right end.
+    case first(Lead)
+    /// Follows another label directly.
+    case following
+    /// Part of a strip that is cut by hand.
+    case strip
+}
+
 public enum Renderer {
     public static let maxLengthMm = 1000.0
-    /// The printer's own software never sends anything shorter.
-    public static let minLengthMm = 10.0
-    /// Labels shorter than this are centred on a piece about this long by the printer itself.
-    public static let paddedLengthMm = 20.0
+    /// The printer pads anything shorter to this length itself, so labels are laid out that long to begin with.
+    public static let minLengthMm = 20.0
     public static let defaultFont = "Helvetica Neue"
 
-    public static func render(_ spec: LabelSpec, tapeMm: Int) throws -> RenderedLabel {
+    public static func render(_ spec: LabelSpec, tapeMm: Int, placement: Placement = .following) throws -> RenderedLabel {
         guard let height = Tape.printableDots(tapeMm) else {
             throw LabelError("\(tapeMm) mm tape isn't supported. Use \(Tape.widths.map(String.init).joined(separator: ", ")) mm.")
         }
@@ -35,11 +47,18 @@ public enum Renderer {
                           ("min_length_mm", spec.minLengthMm), ("flag_wrap_mm", spec.flagWrapMm)] {
             if let v, !(0...maxLengthMm).contains(v) { throw LabelError("\(name) must be between 0 and \(Int(maxLengthMm)).") }
         }
-        if let l = spec.lengthMm, l < minLengthMm { throw LabelError("The shortest label is \(Int(minLengthMm)) mm.") }
+        let shortest = placement == .strip ? 3 : minLengthMm
+        let fixed = spec.lengthMm.map { max($0, shortest) }
 
         let border = spec.border ?? .none
         let inset = [.none: 0, .line: 5, .thick: 8, .rounded: 6, .double: 9][border]!
         let margin = Tape.dots(fromMm: spec.marginMm ?? 2)
+        var left = margin, right = margin, leadDots = 0
+        if case .first(let lead) = placement, lead != .cut {
+            leadDots = Tape.leadDots
+            right = max(margin, leadDots)
+            if lead == .even { left = right }
+        }
         let gap = Tape.dots(fromMm: spec.gapMm ?? 2)
         // With a border, content also needs side room inside the frame.
         let sideInset = border == .none ? 0 : inset + 6
@@ -57,8 +76,11 @@ public enum Renderer {
 
         var content = try build(1)
         var sectionWidth = content.width + 2 * sideInset
-        if let lengthMm = spec.lengthMm {
-            sectionWidth = (Tape.dots(fromMm: lengthMm) - 2 * margin - (sections - 1) * wrap) / sections
+        if let lengthMm = fixed {
+            func available() -> Int { (Tape.dots(fromMm: lengthMm) - left - right - (sections - 1) * wrap) / sections }
+            // Rather than shrink the text, give up the even ends.
+            if available() < sectionWidth { left = margin }
+            sectionWidth = available()
             let room = sectionWidth - 2 * sideInset
             if content.width > room {
                 // Shrink text (nothing else can shrink) to the largest size that fits.
@@ -75,8 +97,8 @@ public enum Renderer {
                 if lo < 0.35 { ctx.warnings.append("Text was shrunk to \(Int(lo * 100))% to fit \(fmt(lengthMm)) mm.") }
             }
         } else {
-            let minimum = Tape.dots(fromMm: max(minLengthMm, spec.minLengthMm ?? 0))
-            let total = sections * sectionWidth + (sections - 1) * wrap + 2 * margin
+            let minimum = Tape.dots(fromMm: max(shortest, spec.minLengthMm ?? 0))
+            let total = sections * sectionWidth + (sections - 1) * wrap + left + right
             if total < minimum { sectionWidth += (minimum - total + sections - 1) / sections }
         }
         if content.isBlank { throw LabelError("Nothing would be printed: the label content is blank.") }
@@ -89,18 +111,20 @@ public enum Renderer {
         drawBorder(border, on: &section)
         if spec.inverted == true { section = section.inverted() }
 
-        let total = sections * sectionWidth + (sections - 1) * wrap + 2 * margin
+        if let l = spec.lengthMm, l < shortest {
+            ctx.warnings.append("The printer can't cut labels shorter than \(Int(shortest)) mm, so this one is \(Int(shortest)) mm. A strip you cut by hand can be shorter.")
+        }
+        let total = sections * sectionWidth + (sections - 1) * wrap + left + right
         guard Tape.mm(fromDots: total) <= maxLengthMm + 0.1 else {
             throw LabelError("The label would be \(Int(Tape.mm(fromDots: total))) mm long; the limit is \(Int(maxLengthMm)) mm.")
         }
+        // Turning or mirroring moves the ends, and the lead must finish on the right.
+        let start = (spec.rotate180 == true) != (spec.mirror == true) ? right : left
         var out = Bitmap(width: total, height: height)
-        for i in 0..<sections { out.draw(section, x: margin + i * (sectionWidth + wrap), y: 0) }
-        if Tape.mm(fromDots: total) < paddedLengthMm - 0.5 {
-            ctx.warnings.append("The printer adds blank ends to short labels: this one comes out about \(Int(paddedLengthMm)) mm long.")
-        }
+        for i in 0..<sections { out.draw(section, x: start + i * (sectionWidth + wrap), y: 0) }
         if spec.rotate180 == true { out = out.rotated(quarterTurns: 2) }
         if spec.mirror == true { out = out.mirrored() }
-        return RenderedLabel(bitmap: out, tapeMm: tapeMm, warnings: ctx.warnings)
+        return RenderedLabel(bitmap: out, tapeMm: tapeMm, warnings: ctx.warnings, leadDots: leadDots)
     }
 
     static func fmt(_ v: Double) -> String { v == v.rounded() ? String(Int(v)) : String(format: "%.1f", v) }

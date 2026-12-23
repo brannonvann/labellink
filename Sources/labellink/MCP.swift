@@ -142,6 +142,8 @@ enum Tools {
     ]
 
     private static let request: JSON = [
+        "cut": prop("string", "each: cut after every label (default; shortest label 20 mm). strip: one strip with dashed lines for scissors, for labels under 20 mm. end: one strip, cut once. none: no cut.", ["enum": CutMode.allCases.map(\.rawValue)]),
+        "lead": prop("string", "Every new print starts with 9 mm of blank tape. even: part of the first label, same blank at both ends (default). right: only at its right end, least tape. cut: cut off as a loose piece.", ["enum": Lead.allCases.map(\.rawValue)]),
         "texts": ["type": "array", "items": ["type": "string"], "description": "Simplest form: one text label per entry."] as JSON,
         "labels": ["type": "array", "items": label, "description": "Fully designed labels, each different if needed."] as JSON,
         "template": prop("string", "Name of a saved template to fill in."),
@@ -164,10 +166,8 @@ enum Tools {
         tool("preview_labels", "Preview labels", "Shows exactly what would be printed, as a picture, with the length of each label. Uses no tape.", object(request), readOnly: true),
         tool("print_labels", "Print labels", "Prints one or many labels as a single job. Uses tape. Returns when printing finishes, or after wait_seconds with the job still running.",
              object(request.merging([
-                "cut": prop("string", "each: cut after every label (default). end: one strip, cut once. none: no cut.", ["enum": CutMode.allCases.map(\.rawValue)]),
                 "density": prop("integer", "Darkness from -5 to 5. Default 0.", ["minimum": -5, "maximum": 5]),
                 "hold": prop("boolean", "Keep the last label inside the printer until the next print pushes it out. Saves about 9 mm of tape per print when more prints will follow soon. It comes out by itself after 10 minutes, or with feed_tape."),
-                "trim_lead": prop("boolean", "Cut the blank lead off the first label as a loose piece. Default false: it stays on as extra right margin."),
                 "wait_seconds": prop("number", "How long to wait for the job. Default 50.", ["minimum": 0, "maximum": 600]),
              ]) { a, _ in a }), readOnly: false),
         tool("print_job", "Print job progress", "Progress of a job from print_labels. Without job_id, lists recent jobs.",
@@ -200,13 +200,13 @@ enum Tools {
             return content(describe(r))
         case "preview_labels":
             let j = try job()
-            let (rendered, note) = try renderAll(j)
-            var lines = rendered.prefix(100).enumerated().map { i, l in
-                "\(i + 1). \(Int(l.lengthMm.rounded())) mm" + ((j.labels[i].copies ?? 1) > 1 ? " ×\(j.labels[i].copies!)" : "") + l.warnings.map { " Warning: \($0)" }.joined()
+            let (plan, note) = try plan(j)
+            var lines = plan.pieces.prefix(100).enumerated().map { i, l in
+                "\(i + 1). \(Int(l.lengthMm.rounded())) mm" + l.warnings.map { " Warning: \($0)" }.joined()
             }
-            lines.insert("\(try j.expanded().count) label(s) on \(rendered[0].tapeMm) mm tape\(note).", at: 0)
-            let shown = Array(rendered.prefix(12))
-            if rendered.count > shown.count { lines.append("The picture shows the first \(shown.count).") }
+            lines.insert("\(try j.expanded().count) label(s) on \(plan.pieces[0].tapeMm) mm tape\(note), using \(Int(plan.tapeUsedMm.rounded())) mm of tape.", at: 0)
+            let shown = Array(plan.pieces.prefix(12))
+            if plan.pieces.count > shown.count { lines.append("The picture shows the first \(shown.count).") }
             return content(lines.joined(separator: "\n"), png: PreviewSheet.png(shown))
         case "print_labels":
             var r = ServiceRequest(.print); r.job = try job(); r.waitSeconds = wait ?? 50
@@ -248,14 +248,12 @@ enum Tools {
         }
     }
 
-    /// Previews for the requested tape, else the loaded tape, else 12 mm if the printer can't be asked.
-    static func renderAll(_ job: PrintJob) throws -> ([RenderedLabel], String) {
-        var tape = job.tapeMm, note = ""
-        if tape == nil {
-            tape = try? ServiceClient.send(ServiceRequest(.status)).status?.tapeMm
-            if tape == nil { tape = 12; note = " (assumed: the printer couldn't be asked)" }
-        }
-        return (try job.labels.map { try Renderer.render($0, tapeMm: tape!) }, note)
+    /// Laid out for the requested tape, else the loaded tape, else 12 mm if the printer can't be asked.
+    static func plan(_ job: PrintJob) throws -> (PrintPlan, String) {
+        let reply = try? ServiceClient.send(ServiceRequest(job.tapeMm == nil ? .status : .ping))
+        let tape = job.tapeMm ?? reply?.status?.tapeMm
+        return (try PrintPlan(job, tapeMm: tape ?? 12, continuing: reply?.holding == true && job.cut != .strip),
+                tape == nil ? " (assumed: the printer couldn't be asked)" : "")
     }
 
     static func describe(_ r: ServiceReply) -> String {

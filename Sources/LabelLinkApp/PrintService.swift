@@ -16,7 +16,10 @@ import SwiftUI
     /// Setup bytes of a job left open so its last label can wait in the printer.
     /// The printer ends an open job when the connection drops, so the connection is kept too.
     @Published private(set) var openJob: [UInt8]?
+    /// The label waiting in the printer, for the picture in the window.
+    @Published private(set) var heldLabel: RenderedLabel?
     private var heldLink: PrinterLink?
+    @Published private(set) var releaseAt: Date?
     private var holdCount = 0
     /// A forgotten label comes out by itself after this long.
     static let holdSeconds = 600.0
@@ -66,6 +69,7 @@ import SwiftUI
 
     private func releaseLater() {
         holdCount += 1
+        releaseAt = Date().addingTimeInterval(Self.holdSeconds)
         let mine = holdCount
         Task {
             await pause(Self.holdSeconds)
@@ -121,10 +125,16 @@ import SwiftUI
 
     // MARK: Jobs
 
+    private static func setup(_ job: PrintJob) -> [UInt8] {
+        LWProtocol.jobSetup(cut: job.cut ?? .each, density: job.density ?? 0, trimLead: job.lead == .cut, rawCut: job.rawCut)
+    }
+    /// True if this job would follow the held label directly, without blank tape between.
+    func continues(_ job: PrintJob) -> Bool { openJob != nil && openJob == Self.setup(job) }
+
     func submit(_ job: PrintJob) throws -> Int {
         let labels = try job.expanded()
         // Catches layout mistakes before anything is queued.
-        for l in Set(labels.indices).sorted() where l == 0 || labels[l] != labels[l - 1] { _ = try Renderer.render(labels[l], tapeMm: job.tapeMm ?? tapeMm) }
+        _ = try PrintPlan(job, tapeMm: job.tapeMm ?? tapeMm, continuing: continues(job))
         let id = nextID; nextID += 1
         jobs.insert(JobRecord(id: id, total: labels.count), at: 0)
         if jobs.count > 50 { jobs.removeLast(jobs.count - 50) }
@@ -146,18 +156,12 @@ import SwiftUI
                 if let wanted = job.tapeMm, wanted != tape {
                     throw LabelError("This job is for \(wanted) mm tape, but \(tape) mm is loaded.")
                 }
-                let setup = LWProtocol.jobSetup(cut: job.cut ?? .each, density: job.density ?? 0, trimLead: job.trimLead ?? false, rawCut: job.rawCut)
+                let setup = Self.setup(job)
                 let continues = self.openJob == setup
-                var pages: [[UInt8]] = [], dots = 0
-                for (i, l) in labels.enumerated() {
-                    var b = try Renderer.render(l, tapeMm: tape).bitmap
-                    // The blank tape between head and cutter already is this label's right margin.
-                    if i == 0 && !continues && job.trimLead != true && l.mirror != true && l.rotate180 != true {
-                        b = b.droppingBlankEnd(atMost: Tape.dots(fromMm: l.marginMm ?? 2), minimum: Tape.dots(fromMm: Renderer.minLengthMm))
-                    }
-                    dots += b.width
-                    pages.append(LWProtocol.page(b))
-                }
+                let plan = try PrintPlan(job, tapeMm: tape, continuing: continues)
+                let pages = plan.pages.map(LWProtocol.page)
+                // In a strip one page holds many labels.
+                let perPage = pages.count == labels.count ? 1 : 0
                 self.update(id) { $0.state = .printing; $0.tapeMm = tape }
                 // Otherwise the setup ends the open job first, which pushes its label out.
                 if !continues { try await link.write(setup) }
@@ -165,19 +169,21 @@ import SwiftUI
                 for p in pages {
                     if self.cancelled.contains(id) { break }
                     try await link.write(p)
-                    self.update(id) { $0.sent += 1 }
+                    self.update(id) { $0.sent += perPage }
                     let now = try await self.read(link)
                     if let e = now.error { throw LabelError("The printer stopped: \(e).") }
                 }
+                if perPage == 0, !self.cancelled.contains(id) { self.update(id) { $0.sent = $0.total } }
+                self.heldLabel = plan.pieces.last
                 if job.hold == true {
                     // The printer won't say when it's done while the job is open, so allow for its speed.
-                    await pause(1 + Tape.mm(fromDots: dots) / 6)
+                    await pause(1 + plan.tapeUsedMm / 6)
                     if let e = try await self.read(link).error { throw LabelError("The printer stopped: \(e).") }
                     self.update(id) { $0.message = "The last label is waiting in the printer." }
                 } else {
                     try await link.write(LWProtocol.endJob)
                     self.openJob = nil
-                    try await self.waitUntilPrinted(link, count: pages.count)
+                    try await self.waitUntilPrinted(link, count: labels.count)
                 }
             }
             update(id) { $0.state = cancelled.contains(id) && $0.sent < $0.total ? .cancelled : .done }

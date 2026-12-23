@@ -32,15 +32,16 @@ Options for print and preview
   --set name=value     value for a {{name}} field (repeatable)
   --sequence 001:10    ten labels, {{n}} = 001 to 010
   --hold               keep the last label in the printer until the next print, to save tape
-  --trim-lead          cut the blank lead off the first label
-  --copies N  --cut each|end|none  --density -5..5  --tape MM
+  --lead even|right|cut  the 9 mm of blank before a new print: even ends (default),
+                       right end only (least tape), or cut off as a loose piece
+  --copies N  --cut each|end|strip|none  --density -5..5  --tape MM
 """
 
 struct Arguments {
     var words: [String] = [], options: [String: [String]] = [:]
-    static let flags: Set<String> = ["bold", "italic", "inverted", "mirror", "dither", "no-cut", "http", "help", "json", "hold", "trim-lead"]
+    static let flags: Set<String> = ["bold", "italic", "inverted", "mirror", "dither", "no-cut", "http", "help", "json", "hold"]
     static let valued: Set<String> = ["qr", "barcode", "type", "image", "font", "size", "align", "border", "length", "margin", "flag", "csv", "set",
-                                      "sequence", "copies", "cut", "density", "tape", "template", "file", "o", "port", "allow-origin"]
+                                      "sequence", "copies", "cut", "density", "tape", "template", "file", "lead", "o", "port", "allow-origin"]
     init(_ a: [String]) throws {
         var i = 0, plain = false
         while i < a.count {
@@ -116,7 +117,7 @@ func jobFromArguments(_ a: Arguments) throws -> PrintJob {
             r.sequence = .init(start: String(p[0]), count: n)
         }
     }
-    if a.has("hold") { r.hold = true }; if a.has("trim-lead") { r.trimLead = true }
+    if a.has("hold") { r.hold = true }; if let v = try a.choice("lead", Lead.self) { r.lead = v }
     if let v = try a.int("copies") { r.copies = v }
     if let v = try a.choice("cut", CutMode.self) { r.cut = v }
     if let v = try a.int("density") { r.density = v }
@@ -138,12 +139,12 @@ func run() throws {
         if j.state == .failed { throw LabelError(j.message ?? "Printing failed.") }
         print(Tools.describe(j))
     case "preview":
-        let job = try jobFromArguments(a), (labels, note) = try Tools.renderAll(job)
+        let job = try jobFromArguments(a), (plan, note) = try Tools.plan(job)
         let out = a.string("o") ?? "labels.png"
-        guard let png = PreviewSheet.png(labels) else { throw LabelError("Nothing to preview.") }
+        guard let png = PreviewSheet.png(plan.pieces) else { throw LabelError("Nothing to preview.") }
         try png.write(to: URL(fileURLWithPath: (out as NSString).expandingTildeInPath))
-        print("\(try job.expanded().count) label(s) on \(labels[0].tapeMm) mm tape\(note), saved to \(out)")
-        for (i, l) in labels.enumerated() { print("  \(i + 1). \(Int(l.lengthMm.rounded())) mm\(l.warnings.map { "  Warning: \($0)" }.joined())") }
+        print("\(try job.expanded().count) label(s) on \(plan.pieces[0].tapeMm) mm tape\(note), \(Int(plan.tapeUsedMm.rounded())) mm of tape in all, saved to \(out)")
+        for (i, l) in plan.pieces.enumerated() { print("  \(i + 1). \(Int(l.lengthMm.rounded())) mm\(l.warnings.map { "  Warning: \($0)" }.joined())") }
     case "feed":
         var r = ServiceRequest(.feed); r.cut = !a.has("no-cut")
         print(Tools.describe(try ServiceClient.send(r)))

@@ -39,7 +39,7 @@ Worked out from printed tape:
 | 3 | `01`: cut after the last label. With `00` the tape is still fed to the cutter, but not cut (checked). |
 | 4 | `01` in every published variant except "no cut", which is all zeros |
 
-Epson's software always sets byte 1. labellink sends `00` unless asked to trim. The printer pads a label under about 20 mm to that length, centred (seen with 10 and 14 mm labels). On the first label of a job the untrimmed lead counts towards it.
+Epson's software always sets byte 1. labellink sends `00` unless `lead` is `cut`. The printer pads a label under about 20 mm to that length, centred (seen with 10 and 14 mm labels). On the first label of a job the untrimmed lead counts towards it.
 
 The lead is the tape between print head and cutter, about 8.5 mm measured from a photo.
 

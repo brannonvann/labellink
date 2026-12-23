@@ -28,6 +28,9 @@ try:
     assert stream.count(b"\x1b\x7b\x07\x4c") == 3, "three pages in one job"
     assert stream.count(b"\x1b\x7b\x07\x7b") == 1, "one job start"
     assert b"\x1b\x7b\x07\x43\x00\x00\x01\x01" in stream, "cut at the end"
+    before = open(home + "/simulated.bin", "rb").read().count(b"\x1b\x7b\x07\x4c")
+    assert "printed 4" in run("print", "1", "2", "3", "4", "--cut", "strip")
+    assert open(home + "/simulated.bin", "rb").read().count(b"\x1b\x7b\x07\x4c") == before + 1, "a strip is one page"
     # Holding: the next print continues the same job, and feed ends it.
     starts = lambda: open(home + "/simulated.bin", "rb").read().count(b"\x1b\x7b\x07\x7b")
     before = starts()

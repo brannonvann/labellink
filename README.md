@@ -6,7 +6,8 @@
 
 - **No cable, no phone.** Epson's Mac software needs USB for this printer. labellink talks to it over Bluetooth.
 - **Many labels in one go.** Type a list, paste one from anywhere, or import a CSV. Every line becomes a label and they print as one job.
-- **One design, many labels.** Write `{{name}}` in the design and it becomes a column in the list. Save designs as templates.
+- **One design, many labels.** Each part of a design can be different on every label or the same on all. Save designs to use again.
+- **What you see is what comes out.** The preview is the whole piece of tape, blank ends included.
 - **More than text.** QR codes, eight barcode types, pictures, emoji, borders, sideways text, white on black, mirrored text and cable flags.
 - **For AI and scripts.** An MCP server for Claude, ChatGPT and others, plus a command line tool.
 
@@ -31,11 +32,16 @@ You don't need to pair the printer first. The tape width is read from the cartri
 
 The cutter sits about 9 mm past the print head, so there is always a little blank tape before a new print. Epson's software feeds and cuts it off every time. labellink doesn't:
 
-- **The blank stays on the first label** of a job as extra right margin, so there's no loose piece. Want it cut off anyway? Use `--trim-lead`.
+- **The blank is part of the first label.** By default the label gets the same blank at both ends, so it looks right as it comes out. To save a little more tape, keep the blank on the right only, or have it cut off as a loose piece (**Style → Blank ends**, or `--lead right` or `--lead cut`).
 - **Labels in one job follow each other** with no blank between them.
-- **Hold last label** (in the app, or `--hold`) keeps the last label inside the printer. Your next print pushes it out, so separate prints waste nothing between them. It comes out by itself after 10 minutes, or press **Eject held label**. Phones can't connect while a label is held.
 
-The printer itself won't make a label shorter than about 20 mm. It adds blank ends to anything shorter, and the preview tells you so.
+Three buttons at the bottom of the window choose what happens to the tape:
+
+| | |
+| --- | --- |
+| **Cut** | The printer cuts every label. |
+| **Strip** (`--cut strip`) | One strip with dashed lines to cut with scissors. The printer can't make a cut label shorter than about 20 mm, so this is the way to make tiny ones. |
+| **Hold** (`--hold`) | The last label waits in the printer, and the next print follows it with no blank between. Press **Cut** beside the waiting label to let it out. It comes out by itself after 10 minutes. Phones can't connect while a label is held. |
 
 ## Command line
 

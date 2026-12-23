@@ -27,7 +27,7 @@ public enum LWProtocol {
         let cutBytes: [UInt8]
         switch cut {
         case .each: cutBytes = [lead, 1, 1, 1]
-        case .end: cutBytes = [lead, 0, 1, 1]
+        case .end, .strip: cutBytes = [lead, 0, 1, 1]
         case .none: cutBytes = [0, 0, 0, 0]
         }
         return endJob + frame("{", [0, 0, 0x53, 0x54]) + frame("C", rawCut ?? cutBytes)
@@ -57,6 +57,8 @@ public enum CutMode: String, Codable, CaseIterable, Sendable {
     case each
     /// One strip, cut once after the last label.
     case end
+    /// One strip with dashed lines to cut along with scissors. The only way to get labels under 20 mm.
+    case strip
     /// Do not cut.
     case none
 }
@@ -108,9 +110,22 @@ public struct PrinterStatus: Codable, Equatable, Sendable {
     }
 }
 
+/// What to do with the blank tape between print head and cutter, which every new job starts with.
+public enum Lead: String, Codable, CaseIterable, Sendable {
+    /// Make it part of the first label: the same blank at both ends.
+    case even
+    /// Leave it at the right end only. Uses the least tape.
+    case right
+    /// Cut it off as a loose piece, as Epson's software does.
+    case cut
+}
+
 /// Printable area of each tape on a 180 dpi head.
 public enum Tape {
     public static let dpi = 180.0
+    /// Distance from print head to cutter: 8.5 mm.
+    public static let leadDots = 60
+    public static var leadMm: Double { mm(fromDots: leadDots) }
     public static let widths = [6, 9, 12, 18, 24]
     static let dots = [6: 36, 9: 54, 12: 72, 18: 108, 24: 128]
     public static func printableDots(_ mm: Int) -> Int? { dots[mm] }

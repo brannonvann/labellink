@@ -7,7 +7,7 @@ public struct LabelError: LocalizedError, Equatable {
 }
 
 /// A piece of a label. Elements are laid out left to right; `stack` puts its children top to bottom.
-public struct Element: Codable, Equatable, Sendable {
+public struct Element: Codable, Hashable, Sendable {
     public enum Kind: String, Codable, CaseIterable, Sendable {
         case text, qr, barcode, image, space, line, row, stack
     }
@@ -71,7 +71,7 @@ public struct Element: Codable, Equatable, Sendable {
     }
 }
 
-public struct LabelSpec: Codable, Equatable, Sendable {
+public struct LabelSpec: Codable, Hashable, Sendable {
     public enum Border: String, Codable, CaseIterable, Sendable { case none, line, thick, rounded, double }
 
     public var elements: [Element]
@@ -151,8 +151,7 @@ public struct PrintJob: Codable, Equatable, Sendable {
     public var density: Int?
     /// Refuse to print unless this tape is loaded.
     public var tapeMm: Int?
-    /// Cut the blank lead off the first label and throw it away, as Epson's software does.
-    public var trimLead: Bool?
+    public var lead: Lead?
     /// Leave the last label in the printer; the next print pushes it out, so no blank tape is used between jobs.
     public var hold: Bool?
     public var rawCut: [UInt8]?

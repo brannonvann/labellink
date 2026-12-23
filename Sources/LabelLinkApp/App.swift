@@ -44,13 +44,26 @@ import SwiftUI
 
     /// Pictures of the window for the docs, with sample labels. Only works with the simulated printer.
     private func takeScreenshot(_ path: String) {
-        let doc = Document()
-        doc.design = LabelSpec([.qr("{{code}}"), .text("{{text}}")])
-        doc.design.border = .rounded
-        doc.rows = [("Cables\nUSB-C", "BIN-01"), ("M4 bolts", "BIN-02"), ("Batteries 🔋", "BIN-03")].map { LabelRow(values: ["text": $0, "code": $1]) }
-        window?.contentView = NSHostingView(rootView: MainView(service: .shared, doc: doc))
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-            guard let v = self.window?.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
+        let state = ProcessInfo.processInfo.environment["LABELLINK_SCREENSHOT_STATE"] ?? "several"
+        let doc = Document(), service = PrintService.shared
+        func rows(_ texts: [String]) { doc.rows = texts.map { LabelRow(values: ["Text": $0]) } }
+        switch state {
+        case "first": break
+        case "strip": rows(["R1", "R2", "C1", "C2"]); doc.finish = .strip
+        case "held":
+            rows(["Kitchen"]); doc.finish = .hold
+            _ = try? service.submit(doc.job())
+            rows(["Garage"])
+        default:
+            doc.design = LabelSpec([.qr("{{QR code}}"), .text("{{Text}}")])
+            doc.rows = [("Cables\nUSB-C", "BIN-01"), ("M4 bolts", "BIN-02"), ("Batteries 🔋", "BIN-03")].map { LabelRow(values: ["Text": $0, "QR code": $1]) }
+        }
+        window?.contentView = NSHostingView(rootView: MainView(service: service, doc: doc, showStyle: state == "style"))
+        Task {
+            await pause(2)
+            _ = await wait(60) { !service.jobs.contains { !$0.isFinished } }
+            await pause(1)
+            guard let v = window?.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
             v.cacheDisplay(in: v.bounds, to: rep)
             try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
             NSApp.terminate(nil)
