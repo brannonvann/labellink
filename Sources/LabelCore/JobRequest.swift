@@ -12,7 +12,11 @@ public struct JobRequest: Codable, Sendable {
     public var labels: [LabelSpec]?
     /// One text label per entry.
     public var texts: [String]?
-    /// Name of a saved template.
+    /// A set in short form, such as "Bin 1-20", "A1-C4" or "Mon-Fri".
+    public var range: String?
+    /// Path of an Excel, CSV or text file on this Mac.
+    public var file: String?
+    /// Name of a saved template or a ready-made design.
     public var template: String?
     /// A design with {{fields}}, instead of a saved template.
     public var design: LabelSpec?
@@ -31,15 +35,45 @@ public struct JobRequest: Codable, Sendable {
 
     public func resolve(templates: TemplateStore = TemplateStore()) throws -> PrintJob {
         var out = labels ?? []
+        var texts = texts, rows = rows, list: [String]?
+        let hasDesign = template != nil || design != nil
+        guard [labels != nil, texts != nil, rows != nil, csv != nil, sequence != nil, range != nil, file != nil].filter({ $0 }).count <= 1 else {
+            throw LabelError("Give the labels in one way: labels, texts, rows, csv, sequence, range or file.")
+        }
+        if let range {
+            guard let l = Batch.range(in: range) else { throw LabelError("\"\(range)\" isn't a set. Use a form like Bin 1-20, A1-C4, Shelf A-F or Mon-Fri.") }
+            list = l
+        }
+        if let file, file.lowercased().hasSuffix("." + LabelFile.ext) {
+            guard !hasDesign else { throw LabelError("A .labels file has its own design. Leave out template and design.") }
+            let r = try LabelFile.read(URL(fileURLWithPath: (file as NSString).expandingTildeInPath))
+            out = try zip(Batch.merge(r.design, rows: r.rows.map(\.values)), r.rows).map { var l = $0; l.copies = $1.copies; return l }
+        } else if let file {
+            switch try Imported(file: URL(fileURLWithPath: (file as NSString).expandingTildeInPath)) {
+            case .list(let l): list = l
+            case .table(let t):
+                guard hasDesign else { throw LabelError("The file is a table. Add a design with fields named after its columns: \(t.columns.joined(separator: ", ")).") }
+                rows = t.rows
+            }
+        }
+        if !hasDesign, let list { texts = list }
         if let texts {
             guard labels == nil, template == nil, design == nil else { throw LabelError("Give texts, labels or a design, not several of them.") }
             out = texts.map { LabelSpec([.text($0)]) }
         }
         if template != nil || design != nil {
             guard labels == nil else { throw LabelError("Give either labels or a design, not both.") }
-            let d = try design ?? templates.load(template!)
-            guard [rows != nil, csv != nil, sequence != nil].filter({ $0 }).count <= 1 else { throw LabelError("Give one of rows, csv or sequence.") }
-            if let rows { out = try Batch.merge(d, rows: rows) }
+            var d = design, defaults: [String: String] = [:]
+            if let template, d == nil {
+                // A saved design wins over a ready-made one with the same name.
+                if !templates.names().contains(template), let s = Starter.all().first(where: { $0.title.lowercased() == template.lowercased() }) {
+                    (d, defaults) = (s.design, s.defaults)
+                } else { d = try templates.load(template) }
+            }
+            guard let d else { throw LabelError("There is no design.") }
+            // Each entry of a plain list goes in every field, so a code matches its text.
+            if let l = list { rows = l.map { v in Dictionary(d.fields.map { ($0, defaults[$0] ?? v) }, uniquingKeysWith: { a, _ in a }) } }
+            if let rows { out = try Batch.merge(d, rows: rows.map { defaults.merging($0) { _, given in given } }) }
             else if let csv { out = try Batch.merge(d, rows: CSV.parse(csv)) }
             else if let s = sequence { out = try Batch.merge(d, rows: Batch.sequence(start: s.start, count: s.count, step: s.step ?? 1)) }
             else if d.fields.isEmpty { out = [d] }

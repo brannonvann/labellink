@@ -1,0 +1,14 @@
+{
+  "name": "labellink",
+  "owner": {
+    "name": "labellink contributors"
+  },
+  "description": "Print labels on an Epson LabelWorks printer from your Mac",
+  "plugins": [
+    {
+      "name": "labellink",
+      "source": "./",
+      "description": "Design, preview and print labels: MCP server and skill"
+    }
+  ]
+}

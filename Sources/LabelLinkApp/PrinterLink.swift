@@ -1,10 +1,14 @@
+import CoreBluetooth
 import Foundation
 import IOBluetooth
 import LabelCore
 
+enum ConnectionKind: String { case usb = "USB", bluetooth = "Bluetooth" }
+
 /// A connection to a printer. The simulator implements it too, so everything above can be tested without tape.
 @MainActor protocol PrinterLink: AnyObject {
     var name: String { get }
+    var kind: ConnectionKind { get }
     var isOpen: Bool { get }
     func open() async throws
     func write(_ bytes: [UInt8]) async throws
@@ -30,6 +34,7 @@ func pause(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(
     private var isClosed = false
     private var pending = 0
     private var writeError: IOReturn = kIOReturnSuccess
+    let kind = ConnectionKind.bluetooth
     var name: String { device.name ?? "LW-600P" }
     var isOpen: Bool { channel != nil && !isClosed }
 
@@ -48,7 +53,7 @@ func pause(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(
             _ = ch?.close(); device.closeConnection()
             if attempt < 3 { await pause(0.7) }
         }
-        throw LabelError("Can't reach \(name). Check that it's switched on, close to the Mac, and not connected to a phone.")
+        throw PrinterUnreachable(errorDescription: "Can't reach \(name). Check that it's switched on, close to the Mac, and not connected to a phone. Or plug it in with a USB cable.")
     }
 
     /// What someone adding a model needs to know. Leaves out the Bluetooth address, so it can be posted in public.
@@ -143,6 +148,22 @@ func pause(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(
     }
 }
 
+/// macOS asks once whether the app may use Bluetooth. Asking first means nothing hangs while the question is open.
+@MainActor enum BluetoothAccess {
+    private static var asker: CBCentralManager?
+    static var isDenied: Bool { [.denied, .restricted].contains(CBCentralManager.authorization) }
+    static let deniedMessage = "labellink isn't allowed to use Bluetooth."
+
+    static func check() async throws {
+        if CBCentralManager.authorization == .notDetermined {
+            if asker == nil { asker = CBCentralManager(delegate: nil, queue: nil) }
+            _ = await wait(40) { CBCentralManager.authorization != .notDetermined }
+        }
+        if CBCentralManager.authorization == .notDetermined { throw LabelError("macOS is asking whether labellink may use Bluetooth. Click Allow on the Mac.") }
+        if isDenied { throw LabelError(deniedMessage + " Allow it in System Settings, under Privacy & Security, Bluetooth.") }
+    }
+}
+
 /// Finds an LW-600P among paired devices, then nearby ones.
 @MainActor final class PrinterFinder: NSObject, @preconcurrency IOBluetoothDeviceInquiryDelegate {
     private var finished = false
@@ -161,13 +182,14 @@ func pause(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(
     static func remember(_ d: IOBluetoothDevice) { UserDefaults.standard.set(d.addressString, forKey: key) }
 
     static func find(_ wanted: [String]? = nil) async throws -> IOBluetoothDevice {
+        try await BluetoothAccess.check()
         let names = wanted ?? trying.map { [$0] } ?? Printers.supported
         if IOBluetoothHostController.default()?.powerState == kBluetoothHCIPowerStateOFF { throw LabelError("Bluetooth is off on this Mac.") }
         let paired = (IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] ?? []).filter { matches($0, names) }
         let last = UserDefaults.standard.string(forKey: key)
         if let d = paired.first(where: { $0.addressString == last }) ?? paired.first { return d }
         guard let d = await PrinterFinder(names: names).search() else {
-            throw LabelError("No \(names[0]) found. Switch the printer on, turn on its Bluetooth, and keep it near the Mac.")
+            throw PrinterUnreachable(errorDescription: "No \(names[0]) found. Switch the printer on and turn on its Bluetooth, or plug it in with a USB cable.")
         }
         return d
     }
@@ -190,19 +212,32 @@ func pause(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(
 /// Used with LABELLINK_SIMULATE=1. Records what would have been sent.
 @MainActor final class SimulatedLink: PrinterLink {
     let name = "Simulated LW-600P"
+    let kind = ConnectionKind.usb
+    /// LABELLINK_SIMULATE_OFF=5 is switched off for the first five seconds.
+    static let onAt = Date().addingTimeInterval(ProcessInfo.processInfo.environment["LABELLINK_SIMULATE_OFF"].flatMap(Double.init) ?? 0)
     let isOpen = true
     static var polls = 0
+    /// LABELLINK_SIMULATE_STOP=2 opens the cover after two labels, once.
+    static var stopAfter = ProcessInfo.processInfo.environment["LABELLINK_SIMULATE_STOP"].flatMap(Int.init)
+    static var isStopped = false
     static var jobOpen = false
-    func open() async throws {}
+    func open() async throws { if Date() < Self.onAt { throw PrinterUnreachable(errorDescription: "Can't reach the simulated printer.") } }
     func write(_ bytes: [UInt8]) async throws {
         let u = AppPaths.support.appendingPathComponent("simulated.bin")
         if let h = try? FileHandle(forWritingTo: u) { h.seekToEndOfFile(); h.write(Data(bytes)); try? h.close() } else { try Data(bytes).write(to: u) }
-        if bytes.last == 0x0C { Self.jobOpen = true; await pause(0.2) }
+        if bytes.last == 0x0C {
+            Self.jobOpen = true; await pause(0.2)
+            if let n = Self.stopAfter { Self.stopAfter = n > 1 ? n - 1 : nil; Self.isStopped = n <= 1 }
+        }
         if bytes == LWProtocol.endJob { Self.jobOpen = false; Self.polls = 2 }
     }
     func status() async throws -> PrinterStatus {
         Self.polls = max(0, Self.polls - 1)
         let tape = ProcessInfo.processInfo.environment["LABELLINK_SIMULATE_TAPE"] ?? "03"
+        if Self.isStopped {
+            Self.isStopped = false
+            return PrinterStatus.parseLast(in: Array("@BDC ST\r\nST:00;ER:21;TW:\(tape);".utf8) + [0xFF])!
+        }
         return PrinterStatus.parseLast(in: Array("@BDC ST\r\nST:\(Self.jobOpen || Self.polls > 0 ? "02" : "00");ER:00;TW:\(tape);".utf8) + [0xFF])!
     }
     func close() async { Self.jobOpen = false }

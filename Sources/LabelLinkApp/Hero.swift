@@ -161,15 +161,19 @@ struct PrinterBody: View {
     }
 
     private var idle: some View {
-        let s = service.status
-        let isBad = service.problem != nil || s?.error != nil
+        let s = service.status, isOn = service.connection != nil
         return VStack(spacing: 7) {
-            if service.isConnecting { ProgressView().controlSize(.small).colorScheme(.dark).frame(height: 10) } else {
-                Circle().fill(isBad ? Color.red : s == nil ? .gray : .green).frame(width: 10, height: 10)
-            }
-            Image(systemName: "printer.fill").font(.system(size: 26))
-            Text(s?.tapeMm.map { "\($0) mm" } ?? "–").font(.headline).monospacedDigit()
-        }
+            HStack(spacing: 5) {
+                if service.isConnecting { ProgressView().controlSize(.mini).colorScheme(.dark) } else {
+                    Circle().fill(!isOn ? Color.gray : s?.error != nil ? .red : s?.tapeMm == nil ? .orange : .green).frame(width: 9, height: 9)
+                }
+                if let c = service.connection { Text(c.rawValue).font(.caption.weight(.semibold)) }
+            }.frame(height: 14)
+            Image(systemName: s?.isBatteryLow == true ? "battery.25percent" : "printer.fill").font(.system(size: 26))
+                .foregroundStyle(s?.isBatteryLow == true ? Color.yellow : .white).opacity(isOn ? 1 : 0.4)
+            Text(isOn ? s?.tapeMm.map { "\($0) mm" } ?? "No tape" : service.isConnecting ? " " : "Not found").font(.headline).monospacedDigit().opacity(isOn ? 1 : 0.6)
+        }.accessibilityElement(children: .ignore)
+            .accessibilityLabel(isOn ? "Printer connected by \(service.connection?.rawValue ?? ""), \(s?.error ?? s?.tapeMm.map { "\($0) millimetre tape" } ?? "no tape")" : "Printer not found")
     }
     private func progress(_ j: JobRecord) -> some View {
         ZStack {

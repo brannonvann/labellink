@@ -13,6 +13,33 @@ import SwiftUI
     @Published private(set) var isConnecting = false
     @Published private(set) var jobs: [JobRecord] = []
 
+    /// How the printer was last reached; nil when it wasn't.
+    @Published private(set) var connection: ConnectionKind?
+    private var lastSeen = Date.distantPast
+    /// A print from the window that starts by itself once the printer is back.
+    @Published private(set) var isWaitingForPrinter = false
+
+    /// Watches the cable, which costs the printer nothing. Bluetooth is only used when there is a reason to,
+    /// so the app doesn't drain batteries or keep a phone from connecting.
+    func watchCable() {
+        guard !isSimulated else { return }
+        Task {
+            var had = USBLink.isPresent
+            while true {
+                await pause(1.5)
+                let has = USBLink.isPresent
+                if has != had {
+                    had = has
+                    if !has, connection == .usb { connection = nil }
+                    if !busy { _ = try? await refresh() }
+                }
+            }
+        }
+    }
+    /// When someone comes back to the window.
+    func refreshIfOld() async { if !busy, openJob == nil, Date().timeIntervalSince(lastSeen) > 60 { _ = try? await refresh() } }
+    private var isSimulated: Bool { ProcessInfo.processInfo.environment["LABELLINK_SIMULATE"] == "1" }
+
     /// Setup bytes of a job left open so its last label can wait in the printer.
     /// The printer ends an open job when the connection drops, so the connection is kept too.
     @Published private(set) var openJob: [UInt8]?
@@ -23,6 +50,10 @@ import SwiftUI
     private var holdCount = 0
     /// A forgotten label comes out by itself after this long.
     static let holdSeconds = 600.0
+
+    /// A print that stopped after it started, to carry on from the label the person picks.
+    struct Stopped { var job: PrintJob; var labels: [LabelSpec]; var pieces: [RenderedLabel]; var sent: Int; var reason: String }
+    @Published private(set) var stopped: Stopped?
 
     private var cancelled: Set<Int> = []
     private var nextID = 1
@@ -46,16 +77,27 @@ import SwiftUI
                 if held.isOpen { return try await use(held, body) }
                 openJob = nil // switched off meanwhile
             }
-            let link: PrinterLink
-            if ProcessInfo.processInfo.environment["LABELLINK_SIMULATE"] == "1" { link = SimulatedLink() } else {
-                let d = try await PrinterFinder.find()
-                link = BluetoothLink(d)
-                PrinterFinder.remember(d)
-            }
-            try await link.open()
-            printerName = link.name
+            let link = try await connect()
+            printerName = link.name; connection = link.kind; lastSeen = Date()
             return try await use(link, body)
-        } catch { problem = error.localizedDescription; throw error }
+        } catch {
+            if error is PrinterUnreachable { connection = nil; problem = nil } else { problem = error.localizedDescription }
+            throw error
+        }
+    }
+
+    /// The cable if there is one, else Bluetooth.
+    private func connect() async throws -> PrinterLink {
+        if isSimulated { let l = SimulatedLink(); try await l.open(); return l }
+        if USBLink.isPresent, PrinterFinder.trying == nil {
+            let l = USBLink()
+            if (try? await l.open()) != nil { return l }
+        }
+        let d = try await PrinterFinder.find()
+        let l = BluetoothLink(d)
+        try await l.open()
+        PrinterFinder.remember(d)
+        return l
     }
 
     private func use<T>(_ link: PrinterLink, _ body: (PrinterLink) async throws -> T) async throws -> T {
@@ -129,6 +171,13 @@ import SwiftUI
         busy = true
         defer { busy = false; if !waiters.isEmpty { waiters.removeFirst().resume() } }
         if ProcessInfo.processInfo.environment["LABELLINK_SIMULATE"] == "1" { return "Name: Simulated LW-600P\nStatus: \(try await SimulatedLink().status().raw)" }
+        if name == nil, PrinterFinder.trying == nil, USBLink.isPresent {
+            let l = USBLink()
+            try await l.open()
+            let s = try await l.status()
+            await l.close()
+            return "Name: \(l.name)\nConnection: USB\nStatus: \(s.raw)"
+        }
         return await BluetoothLink(try await PrinterFinder.find([name ?? PrinterFinder.trying ?? "LW-"])).report()
     }
 
@@ -140,15 +189,29 @@ import SwiftUI
     /// True if this job would follow the held label directly, without blank tape between.
     func continues(_ job: PrintJob) -> Bool { openJob != nil && openJob == Self.setup(job) }
 
-    func submit(_ job: PrintJob) throws -> Int {
+    /// With `waits`, a printer that is off or away is waited for instead of failing.
+    func submit(_ job: PrintJob, waits: Bool = false) throws -> Int {
         let labels = try job.expanded()
         // Catches layout mistakes before anything is queued.
         _ = try PrintPlan(job, tapeMm: job.tapeMm ?? tapeMm, continuing: continues(job))
+        stopped = nil
         let id = nextID; nextID += 1
         jobs.insert(JobRecord(id: id, total: labels.count), at: 0)
         if jobs.count > 50 { jobs.removeLast(jobs.count - 50) }
-        Task { await self.run(id, job, labels) }
+        Task { await self.run(id, job, labels, until: Date().addingTimeInterval(waits ? 1800 : 0)) }
         return id
+    }
+
+    /// Prints the labels of a stopped job from this one on.
+    func resume(from i: Int) throws {
+        guard let s = stopped, s.labels.indices.contains(i) else { return }
+        var job = s.job
+        job.labels = s.labels[i...].map { var l = $0; l.copies = nil; return l }
+        _ = try submit(job, waits: true)
+    }
+    func forgetStopped() {
+        stopped = nil; problem = nil
+        jobs.removeAll { $0.state == .failed }
     }
 
     private func update(_ id: Int, _ f: (inout JobRecord) -> Void) {
@@ -156,8 +219,9 @@ import SwiftUI
     }
     func job(_ id: Int) -> JobRecord? { jobs.first { $0.id == id } }
 
-    private func run(_ id: Int, _ job: PrintJob, _ labels: [LabelSpec]) async {
-        do {
+    private func run(_ id: Int, _ job: PrintJob, _ labels: [LabelSpec], until deadline: Date) async {
+        var started: PrintPlan?
+        func attempt() async throws {
             try await exclusively { link in
                 if self.cancelled.contains(id) { return }
                 let s = try await self.requireReady(link)
@@ -172,6 +236,7 @@ import SwiftUI
                 // In a strip one page holds many labels.
                 let perPage = pages.count == labels.count ? 1 : 0
                 self.update(id) { $0.state = .printing; $0.tapeMm = tape }
+                started = plan
                 // Otherwise the setup ends the open job first, which pushes its label out.
                 if !continues { try await link.write(setup) }
                 self.openJob = setup
@@ -195,9 +260,22 @@ import SwiftUI
                     try await self.waitUntilPrinted(link, count: labels.count)
                 }
             }
+        }
+        do {
+            while true {
+                do { try await attempt(); break } catch let e as PrinterUnreachable {
+                    guard Date() < deadline, started == nil else { throw e }
+                    if cancelled.contains(id) { break }
+                    isWaitingForPrinter = true
+                    await pause(2)
+                }
+            }
+            isWaitingForPrinter = false
             update(id) { $0.state = cancelled.contains(id) && $0.sent < $0.total ? .cancelled : .done }
         } catch {
-            // Never retried: some labels may already be on tape.
+            isWaitingForPrinter = false
+            // Never retried by itself: some labels may already be on tape.
+            if let p = started, p.pieces.count == labels.count { stopped = Stopped(job: job, labels: labels, pieces: p.pieces, sent: sentCount(id), reason: error.localizedDescription) }
             update(id) {
                 $0.state = .failed
                 $0.message = error.localizedDescription + ($0.sent > 0 ? " \($0.sent) of \($0.total) labels had been sent, so check the tape before printing again." : "")
@@ -205,6 +283,8 @@ import SwiftUI
         }
         cancelled.remove(id)
     }
+
+    private func sentCount(_ id: Int) -> Int { job(id)?.sent ?? 0 }
 
     private func waitUntilPrinted(_ link: PrinterLink, count: Int) async throws {
         var sawBusy = false, quiet = 0
@@ -223,7 +303,7 @@ import SwiftUI
 
     func cancel(_ id: Int) throws -> JobRecord {
         guard let j = job(id) else { throw LabelError("There is no job \(id).") }
-        if !j.isFinished { cancelled.insert(id); if j.state == .queued { update(id) { $0.state = .cancelled } } }
+        if !j.isFinished { cancelled.insert(id); if j.state == .queued { isWaitingForPrinter = false; update(id) { $0.state = .cancelled } } }
         return job(id)!
     }
 

@@ -241,7 +241,51 @@ final class StarterTests: XCTestCase {
     }
 }
 
+final class USBStatusTests: XCTestCase {
+    func testCodesAreTheSameAsOverBluetooth() {
+        let s = PrinterStatus(usb: [8, 5, 0, 3, 0, 0, 0, 0]); XCTAssertEqual(s?.tapeMm, 12); XCTAssertEqual(s?.isReady, true)
+        XCTAssertEqual(PrinterStatus(usb: [8, 0, 0x22, 3])?.isBatteryLow, true); XCTAssertNil(PrinterStatus(usb: [8]))
+    }
+}
+
+final class LabelFileTests: XCTestCase {
+    func testRoundTripAndPictures() throws {
+        let dir = FileManager.default.temporaryDirectory
+        let png = dir.appendingPathComponent(UUID().uuidString + ".png"), f = dir.appendingPathComponent(UUID().uuidString + ".labels")
+        defer { try? FileManager.default.removeItem(at: png); try? FileManager.default.removeItem(at: f) }
+        try XCTUnwrap(Bitmap.png(XCTUnwrap(Renderer.render(LabelSpec([.text("x")]), tapeMm: 12).previewImage(scale: 1)))).write(to: png)
+        var pic = Element(type: .image); pic.path = png.path
+        let r = Recent(design: LabelSpec([pic, .text("{{Text}}")]), rows: [.init(values: ["Text": "One"], copies: 2), .init(values: ["Text": "Two"], copies: 1)])
+        try LabelFile.data(r).write(to: f)
+        let back = try LabelFile.read(f)
+        XCTAssertEqual(back.rows, r.rows); XCTAssertNil(back.design.elements[0].path); XCTAssertNotNil(back.design.elements[0].imageBase64)
+        var q = JobRequest(); q.file = f.path
+        XCTAssertEqual(try q.resolve().expanded().count, 3)
+        // A file can't point at pictures on the reader's Mac.
+        try JSONEncoder().encode(LabelFile.Contents(version: 1, design: r.design, rows: r.rows)).write(to: f)
+        XCTAssertThrowsError(try LabelFile.read(f))
+        try Data("hello".utf8).write(to: f); XCTAssertThrowsError(try LabelFile.read(f))
+    }
+}
+
 final class ImportTests: XCTestCase {
+    func testRequestsWithRangesFilesAndStarters() throws {
+        var r = JobRequest(); r.range = "A1-B2"
+        XCTAssertEqual(try r.resolve().labels.compactMap { $0.elements[0].text }, ["A1", "A2", "B1", "B2"])
+        r.template = "numbered"
+        let l = try r.resolve().labels[3]
+        XCTAssertEqual(l.elements[0].data, "B2"); XCTAssertEqual(l.elements[1].text, "B2")
+        r.rows = [["Text": "x"]]; XCTAssertThrowsError(try r.resolve())
+        r = JobRequest(); r.range = "Kitchen"; XCTAssertThrowsError(try r.resolve())
+        // The date is filled in, and can be replaced.
+        r = JobRequest(); r.template = "Food"; r.rows = [["Text": "Soup"]]; XCTAssertNoThrow(try r.resolve())
+        let u = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".csv")
+        defer { try? FileManager.default.removeItem(at: u) }
+        try Data("Item,Shelf\nBolts,A1\nNuts,A2".utf8).write(to: u)
+        r = JobRequest(); r.file = u.path; XCTAssertThrowsError(try r.resolve())
+        r.design = LabelSpec([.text("{{Item}} {{Shelf}}")]); XCTAssertEqual(try r.resolve().labels.map { $0.elements[0].text }, ["Bolts A1", "Nuts A2"])
+    }
+
     func testTextIsAListOrATable() throws {
         XCTAssertEqual(try Imported(text: "Salt\nPepper\n\nThyme"), .list(["Salt", "Pepper", "Thyme"]))
         XCTAssertEqual(try Imported(text: "Salt, fine\nPepper"), .list(["Salt, fine", "Pepper"]))

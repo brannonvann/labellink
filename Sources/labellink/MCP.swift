@@ -17,6 +17,8 @@ struct MCPServer: Sendable {
     Prints labels on an Epson LabelWorks LW-600P over Bluetooth. Printing uses real tape, so call \
     preview_labels first and look at the picture unless the user has already approved this exact design. \
     Put many labels in one print_labels call: it wastes less tape than separate calls. \
+    For numbered or lettered sets use range, for example "Bin 1-20"; the ready-made design "Numbered" adds a matching QR code. \
+    For labels under 20 mm use cut "strip". \
     For a set of similar labels, use one design with {{fields}} and rows, whether the list comes from the user, a file or a photo. \
     Keep text short: it fills the height of the tape, so fewer words print larger. \
     If a print fails after labels were sent, ask the user what came out before printing again.
@@ -148,8 +150,10 @@ enum Tools {
         "lead": prop("string", "Every new print starts with 9 mm of blank tape. even: part of the first label, same blank at both ends (default). right: only at its right end, least tape. cut: cut off as a loose piece.", ["enum": Lead.allCases.map(\.rawValue)]),
         "texts": ["type": "array", "items": ["type": "string"], "description": "Simplest form: one text label per entry."] as JSON,
         "labels": ["type": "array", "items": label, "description": "Fully designed labels, each different if needed."] as JSON,
-        "template": prop("string", "Name of a saved template to fill in."),
-        "design": label.merging(["description": "A design whose text or data contains {{field}} placeholders, filled from rows, csv or sequence."]) { a, _ in a },
+        "range": prop("string", "A set in short form: \"Bin 1-20\", \"001-020\", \"A1-C4\", \"Shelf A-F\", \"Mon-Fri\", \"Jan-Dec\". With a template or design, each entry fills all its fields, so a QR code matches its text."),
+        "file": prop("string", "Path of an Excel (.xlsx), CSV, text or labellink (.labels) file on the Mac. A list gives one label per line. A table needs a template or design with fields named after its columns."),
+        "template": prop("string", "Name of a saved template or ready-made design to fill in. See list_templates."),
+        "design": label.merging(["description": "A design whose text or data contains {{field}} placeholders, filled from rows, csv, sequence, range or file."]) { a, _ in a },
         "rows": ["type": "array", "items": ["type": "object", "additionalProperties": ["type": "string"]], "description": "One label per row: field name to value. A blank value drops that part of the label."] as JSON,
         "csv": prop("string", "Rows as CSV text with a header line."),
         "sequence": object(["start": prop("string", "First number. Leading zeros set the width, e.g. 001."), "count": prop("integer", "How many"), "step": prop("integer", "Default 1")], required: ["start", "count"])
@@ -175,8 +179,8 @@ enum Tools {
         tool("print_job", "Print job progress", "Progress of a job from print_labels. Without job_id, lists recent jobs.",
              object(["job_id": prop("integer", "Job number"), "wait_seconds": prop("number", "Wait up to this long for it to finish. Default 0.")]), readOnly: true),
         tool("cancel_print", "Stop a print job", "Stops a job. A label that was already sent still comes out.", object(["job_id": prop("integer", "Job number")], required: ["job_id"]), readOnly: false),
-        tool("feed_tape", "Feed tape", "Feeds a short piece of blank tape, and cuts it unless cut is false. If a label is being held in the printer, pushes that label out instead.", object(["cut": prop("boolean", "Default true")]), readOnly: false),
-        tool("list_templates", "List templates", "Saved label designs, with the fields each one needs.", object([:]), readOnly: true),
+        tool("feed_tape", "Feed tape", "Feeds a short piece of blank tape, and cuts it unless cut is false. If a label is being held in the printer, cuts it and lets it out instead.", object(["cut": prop("boolean", "Default true")]), readOnly: false),
+        tool("list_templates", "List templates", "Ready-made designs and the user's saved ones, with the fields each one needs.", object([:]), readOnly: true),
         tool("save_template", "Save template", "Saves a design for reuse. Put {{field}} where values change. Replaces a template with the same name.",
              object(["name": prop("string", "Template name"), "design": label], required: ["name", "design"]), readOnly: false, destructive: true),
         tool("delete_template", "Delete template", "Moves a saved template to the Trash.", object(["name": prop("string", "Template name")], required: ["name"]), readOnly: false, destructive: true),
@@ -191,6 +195,7 @@ enum Tools {
 
     static func call(_ name: String, _ args: JSON, allowLocalFiles: Bool) throws -> JSON {
         func job() throws -> PrintJob {
+            if !allowLocalFiles && args["file"] != nil { throw LabelError("Files on the Mac can't be read over HTTP. Send the content as csv or texts.") }
             let j = try decode(JobRequest.self, args).resolve()
             if !allowLocalFiles && JobRequest.readsFiles(j) { throw LabelError("Image paths aren't allowed over HTTP. Send image_base64 instead.") }
             return j
@@ -230,10 +235,11 @@ enum Tools {
             return content("Done. " + describe(try ServiceClient.send(r)))
         case "list_templates":
             let store = TemplateStore(), names = store.names()
-            return content(names.isEmpty ? "No templates saved yet." : names.map { n in
+            let ready = Starter.all().map { s in "\(s.title): fields " + s.design.fields.map { f in s.defaults[f].map { "\(f) (\($0) if left out)" } ?? f }.joined(separator: ", ") }
+            return content("Ready-made:\n" + ready.joined(separator: "\n") + "\n\nSaved:\n" + (names.isEmpty ? "none yet" : names.map { n in
                 guard let t = try? store.load(n) else { return "\(n): can't be read" }
                 return "\(n): " + (t.fields.isEmpty ? "no fields" : "fields " + t.fields.joined(separator: ", "))
-            }.joined(separator: "\n"))
+            }.joined(separator: "\n")))
         case "save_template":
             guard let d = args["design"] as? JSON, let n = args["name"] as? String else { throw LabelError("name and design are required.") }
             let spec = try decode(LabelSpec.self, d)

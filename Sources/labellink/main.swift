@@ -1,12 +1,12 @@
 import Foundation
 import LabelCore
 
-let version = "0.1.0"
+let version = "0.2.0"
 
 func fail(_ m: String) -> Never { FileHandle.standardError.write(Data("labellink: \(m)\n".utf8)); exit(1) }
 
 let usage = """
-labellink \(version) - print labels on an Epson LW-600P over Bluetooth
+labellink \(version) - print labels on an Epson LW-600P over Bluetooth or USB
 
   labellink status                       printer state and loaded tape
   labellink print TEXT...                one label per TEXT ("A\\nB" makes two lines)
@@ -32,6 +32,8 @@ Options for print and preview
   --length MM  --margin MM  --flag MM (cable flag with MM of wrap)
   --csv FILE           one label per row; {{column}} in TEXT is filled in
   --set name=value     value for a {{name}} field (repeatable)
+  --range "A1-C4"      a set: "Bin 1-20", "Shelf A-F", "Mon-Fri"
+  --import FILE        Excel, CSV, text or .labels file; a list gives one label per line
   --sequence 001:10    ten labels, {{n}} = 001 to 010
   --hold               keep the last label in the printer until the next print, to save tape
   --lead even|right|cut  the 9 mm of blank before a new print: even ends (default),
@@ -42,7 +44,7 @@ Options for print and preview
 struct Arguments {
     var words: [String] = [], options: [String: [String]] = [:]
     static let flags: Set<String> = ["bold", "italic", "inverted", "mirror", "dither", "no-cut", "http", "help", "json", "hold"]
-    static let valued: Set<String> = ["qr", "barcode", "type", "image", "font", "size", "align", "border", "length", "margin", "flag", "csv", "set",
+    static let valued: Set<String> = ["qr", "barcode", "type", "image", "font", "size", "align", "border", "length", "margin", "flag", "csv", "set", "range", "import",
                                       "sequence", "copies", "cut", "density", "tape", "template", "file", "lead", "o", "port", "allow-origin"]
     init(_ a: [String]) throws {
         var i = 0, plain = false
@@ -113,6 +115,8 @@ func jobFromArguments(_ a: Arguments) throws -> PrintJob {
                 return (String(s[..<i]), String(s[s.index(after: i)...]))
             }, uniquingKeysWith: { _, b in b })]
         }
+        r.range = a.string("range")
+        r.file = a.string("import")
         if let s = a.string("sequence") {
             let p = s.split(separator: ":")
             guard p.count == 2, let n = Int(p[1]) else { throw LabelError("--sequence looks like 001:10.") }

@@ -39,9 +39,12 @@ import SwiftUI
         self.item = item
         NSApp.mainMenu = mainMenu()
         NSApp.servicesProvider = self
+        PrintService.shared.watchCable()
         NotificationCenter.default.addObserver(self, selector: #selector(showWindow), name: .showWindow, object: nil)
         if ProcessInfo.processInfo.environment["LABELLINK_SCREENSHOT"] == nil { doc.loadDraft() }
-        if !background { showWindow() }
+        // Shortcuts, files and services start the app too, and show the window only if they need it.
+        let isNormalStart = n.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool ?? true
+        if !background, isNormalStart || window != nil { showWindow() } else if window == nil { NSApp.setActivationPolicy(.accessory) }
         if let path = ProcessInfo.processInfo.environment["LABELLINK_SCREENSHOT"], ProcessInfo.processInfo.environment["LABELLINK_SIMULATE"] == "1" { takeScreenshot(path) }
     }
 
@@ -54,6 +57,12 @@ import SwiftUI
         case "first": break
         case "typing": rows(["Freezer 1-20"])
         case "set": doc.open(Starter.all()[2]); doc.rows = (110...121).map { LabelRow(values: ["Text": "\($0)"]) }
+        case "stopped":
+            rows(["Salt", "Pepper", "Thyme", "Basil", "Cumin"])
+            _ = try? service.submit(doc.job())
+        case "waiting":
+            rows(["Kitchen"])
+            _ = try? service.submit(doc.job(), waits: true)
         case "ask", "change":
             if state == "change" { rows(["Salt", "Pepper", "Flour", "Sugar"]) }
             doc.ask(state == "ask" ? "my spice rack" : "in Spanish")
@@ -77,7 +86,7 @@ import SwiftUI
         if ProcessInfo.processInfo.environment["LABELLINK_SCREENSHOT_DARK"] == "1" { NSApp.appearance = NSAppearance(named: .darkAqua) }
         Task {
             await pause(2)
-            _ = await wait(60) { !service.jobs.contains { !$0.isFinished } }
+            _ = await wait(state == "waiting" ? 1 : 60) { !service.jobs.contains { !$0.isFinished } }
             await pause(1)
             guard let v = window?.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
             v.cacheDisplay(in: v.bounds, to: rep)
@@ -86,6 +95,17 @@ import SwiftUI
         }
     }
 
+    func application(_ app: NSApplication, open urls: [URL]) {
+        _ = doc.drop(urls)
+        showWindow()
+    }
+    @objc func openLabels(_ sender: Any?) {
+        let p = NSOpenPanel()
+        showWindow()
+        if p.runModal() == .OK, let u = p.url { _ = doc.drop([u]) }
+    }
+    @objc func saveLabels(_ sender: Any?) { doc.save() }
+    func applicationDidBecomeActive(_ n: Notification) { Task { await PrintService.shared.refreshIfOld() } }
     @objc func undoLabels(_ sender: Any?) { doc.undo() }
     @objc func redoLabels(_ sender: Any?) { doc.redo() }
 
@@ -127,6 +147,7 @@ import SwiftUI
             i.submenu = m; bar.addItem(i)
         }
         add("labellink", [("Hide labellink", "hide:", "h"), ("Quit labellink", "terminate:", "q")])
+        add("File", [("Open…", "openLabels:", "o"), ("Save…", "saveLabels:", "s")])
         add("Edit", [("Undo", "undoLabels:", "z"), ("Redo", "redoLabels:", "Z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")])
         add("Window", [("Close", "performClose:", "w"), ("Minimise", "performMiniaturize:", "m")])
         return bar

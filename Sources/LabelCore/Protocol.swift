@@ -90,6 +90,8 @@ public struct PrinterStatus: Codable, Equatable, Sendable {
     ]
     static let tapes: [Int: Int] = [0x0B: 4, 0x01: 6, 0x02: 9, 0x03: 12, 0x04: 18, 0x05: 24, 0x06: 36]
 
+    public var isBatteryLow: Bool { errorCode == 0x22 }
+
     /// Parses the newest complete report (`@BDC ST\r\nST:00;ER:00;…;\xFF`) in a receive buffer.
     public static func parseLast(in buffer: [UInt8]) -> PrinterStatus? {
         guard let end = buffer.lastIndex(of: 0xFF),
@@ -107,6 +109,16 @@ public struct PrinterStatus: Codable, Equatable, Sendable {
             stateCode: st, state: states[st] ?? String(format: "unknown (0x%02X)", st), errorCode: er,
             error: er == 0 ? nil : errors[er] ?? String(format: "unknown error 0x%02X", er),
             tapeCode: tw, tapeMm: width, raw: text.replacingOccurrences(of: "\r\n", with: " "))
+    }
+}
+
+extension PrinterStatus {
+    /// The answer to the USB status request: length, state, error and tape code, with the same codes as over Bluetooth.
+    public init?(usb b: [UInt8]) {
+        guard b.count >= 4 else { return nil }
+        let raw = String(format: "ST:%02X;ER:%02X;TW:%02X;", b[1], b[2], b[3])
+        guard let s = Self.parseLast(in: Array("@BDC ST\r\n\(raw)".utf8) + [0xFF]) else { return nil }
+        self = s
     }
 }
 

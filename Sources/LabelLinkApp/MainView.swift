@@ -56,6 +56,7 @@ struct MainView: View {
         .overlay(alignment: .top) { notice.padding(.top, 70) }
         .overlay { if isDropping { dropFrame } }
         .overlay { if doc.picture != nil { pictureChoice } }
+        .overlay { if let s = service.stopped { StoppedView(stopped: s, service: service) { m in doc.message = m } } }
         .dropDestination(for: URL.self) { urls, _ in doc.drop(urls) } isTargeted: { isDropping = $0 }
         .animation(.snappy(duration: 0.25), value: showStyle)
         .task { doc.focus(); _ = try? await service.refresh() }
@@ -101,6 +102,7 @@ struct MainView: View {
             HStack(spacing: 2) {
                 IconButton(title: "Undo", symbol: "arrow.uturn.backward", isEnabled: !doc.undos.isEmpty) { doc.undo() }
                 IconButton(title: "Redo", symbol: "arrow.uturn.forward", isEnabled: !doc.redos.isEmpty) { doc.redo() }
+                ShareButton(doc: doc)
                 IconButton(title: "True size", symbol: "ruler", isOn: trueSize) { trueSize.toggle() }
             }.padding(5).card()
         }
@@ -202,7 +204,7 @@ struct MainView: View {
     }
 
     private func startPrint() {
-        attempt { _ = try service.submit(doc.job()); doc.remember(); prints += 1 }
+        attempt { _ = try service.submit(doc.job(), waits: true); doc.remember(); prints += 1 }
     }
 
     // MARK: Over everything
@@ -210,11 +212,21 @@ struct MainView: View {
     private var problem: String? { doc.message ?? service.problem ?? service.jobs.first.flatMap { $0.state == .failed ? $0.message : nil } }
 
     @ViewBuilder private var notice: some View {
-        if let e = problem {
+        if service.isWaitingForPrinter, let j = running {
+            HStack(spacing: 12) {
+                ProgressView().controlSize(.small)
+                Label("Switch the printer on", systemImage: "power")
+                Button("Cancel") { _ = try? service.cancel(j.id) }
+            }.font(.headline).padding(.horizontal, 18).padding(.vertical, 10).background(Capsule().fill(Color(nsColor: .windowBackgroundColor)))
+                .shadow(color: .black.opacity(0.2), radius: 12, y: 4)
+        } else if let e = problem, service.stopped == nil {
             HStack(spacing: 10) {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 Text(e).lineLimit(3)
-                IconButton(title: "Try again", symbol: "arrow.clockwise") { later { _ = try await service.refresh() } }
+                if e.hasPrefix(BluetoothAccess.deniedMessage) {
+                    Button("Open Settings") { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Bluetooth")!) }
+                }
+                IconButton(title: "Try again", symbol: "arrow.clockwise") { service.forgetStopped(); later { _ = try await service.refresh() } }
             }.padding(.leading, 16).padding(.trailing, 6).padding(.vertical, 5).background(Capsule().fill(Color(nsColor: .windowBackgroundColor))).overlay(Capsule().stroke(.orange.opacity(0.6)))
                 .shadow(color: .black.opacity(0.2), radius: 12, y: 4).frame(maxWidth: 620)
         }
@@ -229,7 +241,7 @@ struct MainView: View {
     /// A dropped picture can go on the label, or be a list to read.
     private var pictureChoice: some View {
         ZStack {
-            Color.black.opacity(0.35).onTapGesture { doc.picture = nil }
+            Color.black.opacity(0.35).ignoresSafeArea().onTapGesture { doc.picture = nil }
             VStack(spacing: 18) {
                 if let u = doc.picture, let i = NSImage(contentsOf: u) { Image(nsImage: i).resizable().scaledToFit().frame(maxWidth: 360, maxHeight: 220).clipShape(RoundedRectangle(cornerRadius: 10)) }
                 HStack(spacing: 14) {
@@ -245,6 +257,53 @@ struct MainView: View {
                 .frame(width: 150, height: 90).background(RoundedRectangle(cornerRadius: 12).fill(Color.accentColor.opacity(0.14))).contentShape(Rectangle())
         }.buttonStyle(.plain)
     }
+}
+
+/// After a print stops: click the first label that's missing, and the rest prints.
+struct StoppedView: View {
+    let stopped: PrintService.Stopped
+    @ObservedObject var service: PrintService
+    let fail: (String) -> Void
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.35).ignoresSafeArea()
+            VStack(spacing: 16) {
+                Label(stopped.reason, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange).lineLimit(2)
+                Text("Which label is next?").font(.title2.weight(.semibold))
+                ScrollView {
+                    Flow(spacing: 12) {
+                        ForEach(stopped.pieces.indices, id: \.self) { i in piece(i) }
+                    }.padding(8)
+                }.frame(maxHeight: 260).fixedSize(horizontal: false, vertical: true)
+                Button("Not now") { service.forgetStopped() }.keyboardShortcut(.cancelAction)
+            }.padding(24).frame(width: 620).background(RoundedRectangle(cornerRadius: 20).fill(Color(nsColor: .windowBackgroundColor))).shadow(radius: 30)
+        }
+    }
+    /// The last one sent is where printers usually stop, so that one is marked.
+    private func piece(_ i: Int) -> some View {
+        Button { do { try service.resume(from: i) } catch { fail(error.localizedDescription) } } label: {
+            TapeImage(label: stopped.pieces[i], height: 40).opacity(i < stopped.sent - 1 ? 0.5 : 1).padding(5)
+                .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.accentColor, lineWidth: i == max(0, stopped.sent - 1) ? 3 : 0))
+        }.buttonStyle(.plain).accessibilityLabel("Print from label \(i + 1)")
+    }
+}
+
+/// The share menu, with the labels as a file.
+struct ShareButton: View {
+    @ObservedObject var doc: Document
+    @State private var anchor = AnchorView()
+    var body: some View {
+        IconButton(title: "Share", symbol: "square.and.arrow.up", isEnabled: !doc.usedRows.isEmpty) {
+            if let u = doc.fileToShare() { NSSharingServicePicker(items: [u]).show(relativeTo: anchor.view.bounds, of: anchor.view, preferredEdge: .minY) }
+        }.background(anchor)
+    }
+}
+struct AnchorView: NSViewRepresentable {
+    let view = NSView()
+    func makeNSView(context: Context) -> NSView { view }
+    func updateNSView(_ v: NSView, context: Context) {}
 }
 
 // MARK: - Controls
@@ -416,7 +475,8 @@ struct SetPiece: View {
         .onTapGesture { doc.current = row.id }
         .onHover { isHovered = $0 }
         .overlay(alignment: .topLeading) { if isHovered && doc.rows.count > 1 { removeButton } }
-        .accessibilityElement().accessibilityLabel(doc.text(row)).accessibilityAddTraits(.isButton)
+        .accessibilityElement().accessibilityLabel(doc.text(row)).accessibilityAddTraits(isCurrent ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { doc.current = row.id }.accessibilityAction(named: "Remove label") { doc.remove(row) }
         .transition(.scale(scale: 0.6).combined(with: .opacity))
     }
 

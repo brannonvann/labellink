@@ -4,6 +4,8 @@ All notable changes to labellink. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-23
+
 ### Added
 - First version: Bluetooth printing on the Epson LW-600P, Mac app with a list of labels and live previews, templates, CSV import, command line tool, and an MCP server over standard input or local HTTP.
 - Less wasted tape: the blank lead is part of the first label, with even ends by default, and the last label can wait in the printer for the next one.
@@ -17,3 +19,10 @@ All notable changes to labellink. The format follows [Keep a Changelog](https://
 - Undo and redo for everything, and unfinished labels are kept when the app closes. Wi-Fi labels are not kept.
 - Symbol suggestions that match the words.
 - Strips with dashed lines to cut by hand, for labels under 20 mm.
+- USB as well as Bluetooth, picked by itself, and an indicator that shows the connection.
+- After a print stops, pick the next label and the rest prints. A printer that is off is waited for.
+- Label sets as files to save and share, with their pictures.
+- Actions for Shortcuts and Siri.
+- MCP and command line: sets with `range`, Excel, CSV, text and label files, and ready-made designs by name.
+- A skill for AI tools in the open `SKILL.md` format.
+- A clear message when macOS hasn't allowed Bluetooth, instead of waiting.

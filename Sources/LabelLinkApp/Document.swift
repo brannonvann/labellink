@@ -87,7 +87,7 @@ struct LabelRow: Identifiable, Equatable {
         (design, rows, columns, selected) = (s.design, s.rows, s.columns, nil)
     }
 
-    private var asRecent: Recent {
+    var asRecent: Recent {
         let names = Set(fields)
         return Recent(design: design, rows: usedRows.map { .init(values: $0.values.filter { names.contains($0.key) }, copies: $0.copies) })
     }
@@ -213,12 +213,37 @@ struct LabelRow: Identifiable, Equatable {
         if rows.isEmpty { rows = [newRow()] }
         if current == r.id { current = rows[min(i, rows.count - 1)].id }
     }
+    // MARK: Files
+
+    private var fileName: String {
+        let t = text(usedRows.first ?? row).components(separatedBy: CharacterSet(charactersIn: "/:\n")).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        return (t.isEmpty ? "Labels" : String(t.prefix(40))) + "." + LabelFile.ext
+    }
+    func save() {
+        let p = NSSavePanel(); p.nameFieldStringValue = fileName
+        guard p.runModal() == .OK, let u = p.url else { return }
+        do { try LabelFile.data(asRecent).write(to: u) } catch { message = error.localizedDescription }
+    }
+    /// A copy in a temporary folder, for the share menu.
+    func fileToShare() -> URL? {
+        do {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("labellink-" + UUID().uuidString)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let u = dir.appendingPathComponent(fileName)
+            try LabelFile.data(asRecent).write(to: u)
+            return u
+        } catch { message = error.localizedDescription; return nil }
+    }
+
     func addRow() { let r = newRow(); rows.append(r); current = r.id }
 
     /// Dropped or chosen files. A picture could be for the label or a list to read, so that is asked.
     func drop(_ urls: [URL]) -> Bool {
         message = nil
         guard let u = urls.first else { return false }
+        if u.pathExtension.lowercased() == LabelFile.ext {
+            do { open(try LabelFile.read(u)); current = rows.first?.id; return true } catch { message = error.localizedDescription; return false }
+        }
         if let t = UTType(filenameExtension: u.pathExtension), t.conforms(to: .image) { picture = u; return true }
         do { fill(try Imported(file: u)); return true } catch { message = error.localizedDescription; return false }
     }

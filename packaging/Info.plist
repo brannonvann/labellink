@@ -5,10 +5,23 @@
 <key>CFBundleName</key><string>labellink</string>
 <key>CFBundleExecutable</key><string>labellink</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.1.0</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>0.2.0</string>
+<key>CFBundleVersion</key><string>2</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
+<key>UTExportedTypeDeclarations</key><array><dict>
+<key>UTTypeIdentifier</key><string>io.github.brannonvann.labellink.labels</string>
+<key>UTTypeDescription</key><string>Labels</string>
+<key>UTTypeConformsTo</key><array><string>public.data</string></array>
+<key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>labels</string></array></dict>
+</dict></array>
+<key>CFBundleDocumentTypes</key><array><dict>
+<key>CFBundleTypeName</key><string>Labels</string>
+<key>CFBundleTypeRole</key><string>Editor</string>
+<key>LSHandlerRank</key><string>Owner</string>
+<key>CFBundleTypeIconFile</key><string>AppIcon</string>
+<key>LSItemContentTypes</key><array><string>io.github.brannonvann.labellink.labels</string></array>
+</dict></array>
 <key>NSServices</key><array><dict>
 <key>NSMenuItem</key><dict><key>default</key><string>Make Labels</string></dict>
 <key>NSMessage</key><string>makeLabels</string>

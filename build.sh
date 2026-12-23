@@ -14,6 +14,7 @@ cp packaging/AppIcon.icns "$APP/Resources/"
 cp packaging/Info.plist "$APP/Info.plist"
 cp "$BIN/LabelLinkApp" "$APP/MacOS/labellink"
 cp "$BIN/labellink-cli" "$APP/Helpers/labellink"
+packaging/shortcuts.sh "$BIN" "$APP"
 codesign --force --sign "${SIGN_IDENTITY:--}" "$APP/Helpers/labellink"
 codesign --force --sign "${SIGN_IDENTITY:--}" dist/labellink.app
 echo "Built $(pwd)/dist/labellink.app"
