@@ -5,7 +5,9 @@
 ![labellink window](docs/window.png)
 
 - **No cable, no phone.** Epson's Mac software needs USB for this printer. labellink talks to it over Bluetooth.
-- **Many labels in one go.** Type a list, paste one from anywhere, or import a CSV. Every line becomes a label and they print as one job.
+- **Start from a picture.** Bins, cables, folders, Wi-Fi codes, food dates and more. What you printed lately is one click away.
+- **Work on the tape.** Click a part of the label to change it, drag it to move it, drop a picture on it.
+- **Many labels in one go.** Type `Bin 1-20` and get twenty. Or paste a list, or open a CSV. Every line becomes a label and they print as one job.
 - **One design, many labels.** Each part of a design can be different on every label or the same on all. Save designs to use again.
 - **What you see is what comes out.** The preview is the whole piece of tape, blank ends included.
 - **More than text.** QR codes, eight barcode types, pictures, emoji, borders, sideways text, white on black, mirrored text and cable flags.
@@ -27,6 +29,8 @@ git clone https://github.com/brannonvann/labellink && cd labellink
 3. Type a label and press **Print**.
 
 You don't need to pair the printer first. The tape width is read from the cartridge. The app also has a menu bar icon, and prints from the command line or AI don't open its window.
+
+To make labels from text in another app, select it, right-click and choose **Services → Make Labels**. Each line becomes a label.
 
 ## Less wasted tape
 
@@ -98,7 +102,11 @@ Open the app once first, so macOS can ask about Bluetooth. After that the MCP se
 
 ## Which printers
 
-Made for and tested on the **LW-600P** with 12 mm tape. Other widths (6, 9, 18 and 24 mm) use Epson's published dot counts but haven't been tried. Several other LabelWorks models speak a similar language; see [docs/PROTOCOL.md](docs/PROTOCOL.md) if you'd like to add one.
+Made for and tested on the **LW-600P** with 12 mm tape. Other widths (6, 9, 18 and 24 mm) use Epson's published dot counts but haven't been tried. Several other LabelWorks models speak a similar language; with one of them you can help: see below.
+
+### Have another printer? Add it
+
+You don't need to know Bluetooth, and an AI coding tool can do most of it. Clone this repository, run `./install.sh`, turn your printer on, and follow [docs/NEW-PRINTER.md](docs/NEW-PRINTER.md). It has a prompt to paste into your AI tool, a check that prints nothing, and how to send your fix back so everyone with that printer gets it.
 
 ## Credits
 

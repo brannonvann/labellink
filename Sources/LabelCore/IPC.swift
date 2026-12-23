@@ -17,11 +17,13 @@ public struct JobRecord: Codable, Sendable, Identifiable {
 }
 
 public struct ServiceRequest: Codable, Sendable {
-    public enum Method: String, Codable, Sendable { case ping, status, print, job, jobs, cancel, feed, show }
+    public enum Method: String, Codable, Sendable { case ping, status, print, job, jobs, cancel, feed, show, probe, use }
     public var method: Method
     public var job: PrintJob?
     public var id: Int?
     public var cut: Bool?
+    /// Part of a printer's Bluetooth name, for `probe` and `use`.
+    public var name: String?
     /// How long `print` and `job` may wait for the job to finish.
     public var waitSeconds: Double?
     public init(_ method: Method) { self.method = method }
@@ -36,7 +38,10 @@ public struct ServiceReply: Codable, Sendable {
     public var job: JobRecord?
     public var jobs: [JobRecord]?
     public init() {}
+    /// Answer to `probe` and `use`.
+    public var text: String?
     public init(error: String) { self.error = error }
+    public init(text: String) { self.text = text }
 }
 
 public enum ServiceSocket {

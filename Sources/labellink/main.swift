@@ -17,6 +17,8 @@ labellink \(version) - print labels on an Epson LW-600P over Bluetooth
   labellink jobs | cancel ID             recent jobs, or stop one
   labellink templates                    list saved templates
   labellink template save NAME FILE.json | show NAME | delete NAME
+  labellink probe [NAME]                 describe a printer, to add a new model; prints nothing
+  labellink use NAME | default           try a model labellink doesn't know yet
   labellink app                          open the window
   labellink mcp                          MCP server on standard input and output
   labellink mcp --http [--port 8765] [--allow-origin URL]
@@ -148,6 +150,13 @@ func run() throws {
     case "feed":
         var r = ServiceRequest(.feed); r.cut = !a.has("no-cut")
         print(Tools.describe(try ServiceClient.send(r)))
+    case "probe":
+        var r = ServiceRequest(.probe); r.name = a.words.first
+        print(try ServiceClient.send(r).text ?? "")
+    case "use":
+        guard let n = a.words.first else { throw LabelError("Give part of the printer's Bluetooth name, or \"default\".") }
+        var r = ServiceRequest(.use); r.name = n == "default" ? nil : n
+        print(try ServiceClient.send(r).text ?? "")
     case "jobs":
         let j = try ServiceClient.send(ServiceRequest(.jobs)).jobs ?? []
         print(j.isEmpty ? "No jobs since the app started." : j.map(Tools.describe).joined(separator: "\n"))

@@ -123,6 +123,15 @@ import SwiftUI
         }
     }
 
+    /// Describes any printer in reach, known to work or not.
+    func probe(_ name: String?) async throws -> String {
+        guard !busy, openJob == nil else { throw LabelError("The printer is in use. Try again when it's done.") }
+        busy = true
+        defer { busy = false; if !waiters.isEmpty { waiters.removeFirst().resume() } }
+        if ProcessInfo.processInfo.environment["LABELLINK_SIMULATE"] == "1" { return "Name: Simulated LW-600P\nStatus: \(try await SimulatedLink().status().raw)" }
+        return await BluetoothLink(try await PrinterFinder.find([name ?? PrinterFinder.trying ?? "LW-"])).report()
+    }
+
     // MARK: Jobs
 
     private static func setup(_ job: PrintJob) -> [UInt8] {
@@ -235,6 +244,10 @@ import SwiftUI
             case .jobs: out.jobs = jobs
             case .cancel: out.job = try cancel(r.id ?? -1)
             case .feed: _ = try await feed(cut: r.cut ?? true)
+            case .probe: return ServiceReply(text: try await probe(r.name))
+            case .use:
+                PrinterFinder.trying = r.name
+                return ServiceReply(text: r.name.map { "Now looking for a printer with \"\($0)\" in its name. Go back with: labellink use default" } ?? "Back to \(Printers.supported.joined(separator: ", ")).")
             case .show: NotificationCenter.default.post(name: .showWindow, object: nil)
             }
         } catch { return ServiceReply(error: error.localizedDescription) }

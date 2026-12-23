@@ -174,6 +174,76 @@ final class PlanTests: XCTestCase {
     }
 }
 
+final class StarterTests: XCTestCase {
+    func testStartersPrintOnTheTapesTheyFit() throws {
+        for s in Starter.all() {
+            XCTAssertEqual(Set(s.sample.keys), Set(s.design.fields), s.title)
+            for tape in [12, 18, 24] { XCTAssertEqual(try Renderer.render(s.design.filled(with: s.sample), tapeMm: tape).warnings, [], "\(s.title) \(tape)") }
+        }
+    }
+
+    func testWiFiCodesAreEscaped() throws {
+        let d = Starter.all().first { $0.title == "Wi-Fi" }!.design
+        XCTAssertEqual(try d.filled(with: ["Network": "a;b", "Password": #"x:"\"#]).elements[0].data, #"WIFI:T:WPA;S:a\;b;P:x\:\"\\;;"#)
+        XCTAssertEqual(try d.filled(with: ["Network": "Cafe", "Password": ""]).elements[0].data, "WIFI:T:nopass;S:Cafe;P:;;")
+    }
+
+    func testSymbolsAreSolid() throws {
+        for s in Symbols.all {
+            XCTAssertFalse(try Renderer.usesEmoji(s), s)
+            XCTAssertFalse(try Renderer.render(LabelSpec([.text(s)]), tapeMm: 12).bitmap.isBlank, s)
+        }
+    }
+
+    func testSeries() throws {
+        XCTAssertEqual(try Batch.series(from: "Box 09", count: 3), ["Box 09", "Box 10", "Box 11"])
+        XCTAssertThrowsError(try Batch.series(from: "Box", count: 3))
+    }
+
+    func testRangesAreRecognised() {
+        XCTAssertEqual(Batch.range(in: "Bin 1-20")?.count, 20)
+        XCTAssertEqual(Batch.range(in: "Bin 08 to 10"), ["Bin 08", "Bin 09", "Bin 10"])
+        XCTAssertEqual(Batch.range(in: "A1–3"), ["A1", "A2", "A3"])
+        for t in ["Kitchen", "555-1234", "12-23-2026", "Bin 20-1", "Size 5", "1.5-2"] { XCTAssertNil(Batch.range(in: t), t) }
+    }
+
+    func testRecentsKeepNewestAndSkipWiFi() throws {
+        let u = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString)/recent.json"), store = RecentStore(url: u)
+        defer { try? FileManager.default.removeItem(at: u.deletingLastPathComponent()) }
+        for i in 0..<15 { try store.add(Recent(design: LabelSpec([.text("\(i)")]), rows: [])) }
+        try store.add(Recent(design: LabelSpec([.text("10")]), rows: []))
+        try store.add(Recent(design: LabelSpec([.qr("WIFI:T:WPA;S:x;P:secret;;")]), rows: []))
+        XCTAssertEqual(store.load().count, RecentStore.limit); XCTAssertEqual(store.load().first?.design.elements[0].text, "10")
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: u.path)[.posixPermissions] as? Int, 0o600)
+    }
+
+    func testPartsCoverTheirInk() throws {
+        for change in [{ (_: inout LabelSpec) in }, { s in s.rotate180 = true }, { s in s.mirror = true }, { s in s.lengthMm = 30 }, { s in s.border = .line; s.flagWrapMm = 10 }] {
+            var s = LabelSpec([.text("Left"), .qr("x"), .text("R")]); change(&s)
+            let r = try Renderer.render(s, tapeMm: 12, placement: .first(.even))
+            XCTAssertEqual(r.parts.count, s.flagWrapMm == nil ? 3 : 6)
+            for p in r.parts { XCTAssertTrue((p.x..<p.x + p.width).contains { x in (12..<60).contains { r.bitmap[x, $0] } }) }
+            if s.border == nil {
+                // Nothing is drawn outside the parts.
+                for x in 0..<r.bitmap.width where !r.parts.contains(where: { ($0.x..<$0.x + $0.width).contains(x) }) {
+                    XCTAssertFalse((0..<72).contains { r.bitmap[x, $0] })
+                }
+            }
+        }
+    }
+}
+
+final class DragTests: XCTestCase {
+    func testDraggingAPartMovesIt() throws {
+        for turned in [false, true] {
+            var s = LabelSpec([.text("One"), .text("Two"), .text("Three")]); s.rotate180 = turned
+            let r = try Renderer.render(s, tapeMm: 12), far = turned ? -1000.0 : 1000
+            XCTAssertEqual(r.place(r.parts[0], movedBy: 0), 0); XCTAssertEqual(r.place(r.parts[0], movedBy: far), 2)
+            XCTAssertEqual(r.place(r.parts[2], movedBy: -far), 0); XCTAssertEqual(r.place(r.parts[1], movedBy: 0), 1)
+        }
+    }
+}
+
 final class BatchTests: XCTestCase {
     func testCSV() throws {
         let rows = try CSV.parse("name,note\r\n\"Bolt, M4\",\"say \"\"hi\"\"\"\r\n\r\nNut,\r\n")

@@ -63,4 +63,6 @@ The lead is the tape between print head and cutter, about 8.5 mm measured from a
 
 ## Adding a printer
 
+Start with [NEW-PRINTER.md](NEW-PRINTER.md).
+
 Models that Epson calls "command level 1" (LW-600P, LW-C410, LW-PX400, LW-Z710) should share all of this except the Bluetooth details. Others need extra page commands, another dot pitch or another status format. Reported settings for each model are in the [lwprint notes](https://github.com/FelixKawala/lwprint/blob/HEAD/docs/PROTOCOL.md).

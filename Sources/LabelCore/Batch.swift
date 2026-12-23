@@ -46,6 +46,19 @@ public enum Batch {
         }
     }
 
+    /// Labels meant by a range such as "Bin 1-20", or nil if the text isn't one.
+    public static func range(in text: String) -> [String]? {
+        guard let m = text.wholeMatch(of: rangePattern), let from = Int(m.2), let to = Int(m.3), to > from, to - from < PrintJob.maxLabels else { return nil }
+        return try? series(from: String(m.1 + m.2), count: to - from + 1)
+    }
+    private static var rangePattern: Regex<(Substring, Substring, Substring, Substring)> { try! Regex(#"((?:.*[^0-9.,:/-])?)([0-9]{1,9}) ?(?:-|–|\.\.\.?|…| to ) ?([0-9]{1,9})"#) }
+
+    /// Counts up from a text that ends in a number: "Box 09" gives Box 09, Box 10, Box 11.
+    public static func series(from text: String, count: Int) throws -> [String] {
+        let digits = String(text.reversed().prefix { $0.isASCII && $0.isNumber }.reversed())
+        return try sequence(start: digits, count: count).map { text.dropLast(digits.count) + $0["n"]! }
+    }
+
     /// Rows with a running number, for {{n}}: start "007", count 3 gives 007, 008, 009.
     public static func sequence(start: String, count: Int, step: Int = 1) throws -> [[String: String]] {
         guard let first = Int(start), first >= 0 else { throw LabelError("The first number must be a whole number.") }

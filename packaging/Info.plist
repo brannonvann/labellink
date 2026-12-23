@@ -9,5 +9,12 @@
 <key>CFBundleVersion</key><string>1</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
+<key>NSServices</key><array><dict>
+<key>NSMenuItem</key><dict><key>default</key><string>Make Labels</string></dict>
+<key>NSMessage</key><string>makeLabels</string>
+<key>NSPortName</key><string>labellink</string>
+<key>NSSendTypes</key><array><string>NSStringPboardType</string><string>public.utf8-plain-text</string></array>
+<key>NSRequiredContext</key><dict/>
+</dict></array>
 <key>NSBluetoothAlwaysUsageDescription</key><string>labellink uses Bluetooth to print on your label printer.</string>
 </dict></plist>

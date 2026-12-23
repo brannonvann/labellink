@@ -6,6 +6,7 @@ import SwiftUI
 /// stays in the menu bar until someone opens it, so background prints don't steal the screen.
 @main @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow?
+    private let doc = Document()
     private var item: NSStatusItem?
     private var server: ServiceServer?
 
@@ -37,6 +38,7 @@ import SwiftUI
         item.menu = menu
         self.item = item
         NSApp.mainMenu = mainMenu()
+        NSApp.servicesProvider = self
         NotificationCenter.default.addObserver(self, selector: #selector(showWindow), name: .showWindow, object: nil)
         if !background { showWindow() }
         if let path = ProcessInfo.processInfo.environment["LABELLINK_SCREENSHOT"], ProcessInfo.processInfo.environment["LABELLINK_SIMULATE"] == "1" { takeScreenshot(path) }
@@ -49,6 +51,10 @@ import SwiftUI
         func rows(_ texts: [String]) { doc.rows = texts.map { LabelRow(values: ["Text": $0]) } }
         switch state {
         case "first": break
+        case "typing": rows(["Bin 1-20", "https://example.com"]); doc.selected = nil
+        case "bin", "wifi":
+            doc.open(Starter.all()[state == "bin" ? 1 : 4])
+            if state == "bin" { doc.rows = [("Cables", "BIN-01"), ("M4 bolts", "BIN-02")].map { LabelRow(values: ["Text": $0, "QR code": $1]) }; doc.remember() }
         case "strip": rows(["R1", "R2", "C1", "C2"]); doc.finish = .strip
         case "held":
             rows(["Kitchen"]); doc.finish = .hold
@@ -70,17 +76,24 @@ import SwiftUI
         }
     }
 
+    /// Text selected in any app, from its Services menu: one label per line.
+    @objc func makeLabels(_ board: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString>) {
+        guard let s = board.string(forType: .string) else { return }
+        doc.addPasted(s)
+        showWindow()
+    }
+
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { showWindow(); return false }
 
     @objc func showWindow() {
         if window == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 660),
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 760),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
             w.title = "labellink"
             w.isReleasedWhenClosed = false
             w.delegate = self
-            w.contentMinSize = NSSize(width: 860, height: 480)
-            w.contentView = NSHostingView(rootView: MainView(service: .shared))
+            w.contentMinSize = NSSize(width: 960, height: 520)
+            w.contentView = NSHostingView(rootView: MainView(service: .shared, doc: doc))
             w.center()
             w.setFrameAutosaveName("main")
             window = w

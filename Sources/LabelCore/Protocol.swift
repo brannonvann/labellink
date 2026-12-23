@@ -110,6 +110,11 @@ public struct PrinterStatus: Codable, Equatable, Sendable {
     }
 }
 
+public enum Printers {
+    /// Bluetooth names (or parts of them) of models known to work. See docs/NEW-PRINTER.md before adding one.
+    public static let supported = ["LW-600P"]
+}
+
 /// What to do with the blank tape between print head and cutter, which every new job starts with.
 public enum Lead: String, Codable, CaseIterable, Sendable {
     /// Make it part of the first label: the same blank at both ends.

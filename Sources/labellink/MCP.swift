@@ -17,6 +17,8 @@ struct MCPServer: Sendable {
     Prints labels on an Epson LabelWorks LW-600P over Bluetooth. Printing uses real tape, so call \
     preview_labels first and look at the picture unless the user has already approved this exact design. \
     Put many labels in one print_labels call: it wastes less tape than separate calls. \
+    For a set of similar labels, use one design with {{fields}} and rows, whether the list comes from the user, a file or a photo. \
+    Keep text short: it fills the height of the tape, so fewer words print larger. \
     If a print fails after labels were sent, ask the user what came out before printing again.
     """
 

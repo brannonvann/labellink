@@ -109,6 +109,8 @@ public struct LabelSpec: Codable, Hashable, Sendable {
         return out
     }
 
+    /// Characters with a meaning in a Wi-Fi code.
+    static var wifiSpecial: Regex<Substring> { try! Regex(#"[\\;,:"]"#) }
     static var field: Regex<(Substring, Substring)> { try! Regex(#"\{\{([^{}]+)\}\}"#) }
 
     /// Fills {{field}} placeholders; an unknown field is an error so a bad label is never printed.
@@ -117,13 +119,16 @@ public struct LabelSpec: Codable, Hashable, Sendable {
         var out = self
         out.elements = try elements.map {
             try $0.mapStrings { s in
-                try s.replacing(Self.field) { m in
+                let isWiFi = s.hasPrefix("WIFI:")
+                let out = try s.replacing(Self.field) { m in
                     let n = String(m.1).trimmingCharacters(in: .whitespaces)
                     guard let v = byName[n.lowercased()] else {
                         throw LabelError("No value for {{\(n)}}. Available: \(values.keys.sorted().joined(separator: ", "))")
                     }
-                    return v
+                    return isWiFi ? v.replacing(Self.wifiSpecial) { "\\\($0.output)" } : v
                 }
+                // Phones need to be told when a network is open.
+                return isWiFi && out.contains(";P:;") ? out.replacingOccurrences(of: "WIFI:T:WPA;", with: "WIFI:T:nopass;") : out
             }
         }
         // A row may leave a field blank; that part is then left out of its label.

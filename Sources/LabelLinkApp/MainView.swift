@@ -22,6 +22,13 @@ struct LabelRow: Identifiable, Equatable {
     }
     @Published var density = 0
     @Published var message: String?
+    /// The part being worked on, by its place in the design.
+    @Published var selected: Int?
+    /// Shown on a label until something is typed.
+    @Published var sample: [String: String] = [:]
+    /// Filled in on new labels, such as today's date.
+    @Published var defaults: [String: String] = [:]
+    @Published var recents = RecentStore().load()
 
     var fields: [String] { design.fields }
 
@@ -33,14 +40,105 @@ struct LabelRow: Identifiable, Equatable {
         return job
     }
 
-    func isEmpty(_ row: LabelRow) -> Bool { !fields.isEmpty && fields.allSatisfy { (row.values[$0] ?? "").isEmpty } }
+    /// Nothing typed yet; a value that was filled in doesn't count.
+    func isEmpty(_ row: LabelRow) -> Bool {
+        !fields.isEmpty && fields.allSatisfy { f in let v = row.values[f] ?? ""; return v.isEmpty || v == defaults[f] }
+    }
+    /// Where plain text goes.
+    var textField: String? { fields.first { $0 == "Text" } ?? fields.first }
+
+    func newRow() -> LabelRow { LabelRow(values: defaults) }
+
+    // MARK: Opening designs
+
+    /// Keeps what was typed when the new design has a place for it.
+    func open(_ s: Starter) {
+        (design, sample, selected, message) = (s.design, s.sample, nil, nil)
+        rows = rows.filter { !isEmpty($0) }
+        defaults = s.defaults
+        for i in rows.indices { rows[i].values.merge(defaults) { old, new in old.isEmpty ? new : old } }
+        if rows.isEmpty { rows = [newRow()] }
+    }
+    func open(_ r: Recent) {
+        (design, sample, defaults, selected, message) = (r.design, [:], [:], nil, nil)
+        rows = r.rows.isEmpty ? [LabelRow()] : r.rows.map { LabelRow(values: $0.values, copies: $0.copies) }
+    }
+    func open(template d: LabelSpec) { open(Starter(title: "", design: d, sample: [:])) }
+
+    func remember() {
+        let names = Set(fields)
+        try? RecentStore().add(Recent(design: design, rows: usedRows.map { .init(values: $0.values.filter { names.contains($0.key) }, copies: $0.copies) }))
+        recents = RecentStore().load()
+    }
+
+    // MARK: Suggestions
+
+    /// "Bin 1-20" typed in one row.
+    func range(_ row: LabelRow) -> (field: String, labels: [String])? {
+        for f in fields { if let r = Batch.range(in: row.values[f] ?? "") { return (f, r) } }
+        return nil
+    }
+    func expand(_ row: LabelRow) {
+        guard let i = rows.firstIndex(where: { $0.id == row.id }), let r = range(row) else { return }
+        rows.replaceSubrange(i...i, with: r.labels.map { var n = LabelRow(values: row.values, copies: row.copies); n.values[r.field] = $0; return n })
+    }
+    /// A text part holding a link in this row.
+    func link(_ row: LabelRow) -> Int? {
+        design.elements.firstIndex { e in
+            guard e.type == .text, let f = e.field, let v = row.values[f] else { return false }
+            return v.wholeMatch(of: #/(?:https?://|www\.)\S+/#) != nil
+        }
+    }
+    func makeQR(_ i: Int) {
+        guard let old = design.elements[i].field else { return }
+        design.elements[i] = .qr("{{\(old)}}")
+    }
+
+    // MARK: Parts
+
+    /// The parts that show on this row's label; a part whose value is blank is left out.
+    func visibleParts(_ row: LabelRow) -> [Int] {
+        guard let values = try? shownValues(row) else { return [] }
+        return design.elements.indices.filter { (try? LabelSpec([design.elements[$0]]).filled(with: values)) != nil }
+    }
+    func removePart(_ i: Int) {
+        guard design.elements.count > 1, design.elements.indices.contains(i) else { return }
+        design.elements.remove(at: i); selected = nil
+    }
+    func movePart(_ from: Int, to: Int) {
+        guard from != to, design.elements.indices.contains(from), design.elements.indices.contains(to) else { return }
+        var parts = design.elements
+        let moved = parts.remove(at: from)
+        parts.insert(moved, at: to)
+        design.elements = parts
+        selected = to
+    }
+    func addPart(_ e: Element) { design.elements.append(e); selected = design.elements.count - 1 }
+    func addPicture(_ u: URL) { var e = Element(type: .image); e.path = u.path; addPart(e) }
+
+    /// Dropped files: pictures go on the label, tables fill the list.
+    func drop(_ urls: [URL]) -> Bool {
+        message = nil
+        var used = false
+        for u in urls {
+            guard let t = UTType(filenameExtension: u.pathExtension) else { continue }
+            if t.conforms(to: .image) { addPicture(u); used = true } else if t.conforms(to: .text) { importTable(u); used = true }
+        }
+        return used
+    }
 
     /// An empty row gets sample text, to show where the typing goes.
     func shown(_ row: LabelRow) throws -> LabelSpec {
-        guard isEmpty(row) else { return try label(row) }
-        var sample = row
-        for f in fields { sample.values[f] = "Abc" }
-        return try label(sample)
+        var l = try design.filled(with: shownValues(row))
+        l.copies = nil
+        return l
+    }
+    private func shownValues(_ row: LabelRow) throws -> [String: String] {
+        let empty = isEmpty(row)
+        return Dictionary(fields.map { f in
+            let v = row.values[f] ?? ""
+            return (f, empty && v.isEmpty ? sample[f] ?? "Abc" : v)
+        }, uniquingKeysWith: { a, _ in a })
     }
 
     /// Adds a part whose content is typed per label.
@@ -49,7 +147,7 @@ struct LabelRow: Identifiable, Equatable {
         while fields.contains(name) { name = "\(kind.title) \(n)"; n += 1 }
         var e = Element(type: kind)
         e.content = "{{\(name)}}"
-        design.elements.append(e)
+        addPart(e)
     }
 
     /// Switches a part between its own column in the list and one value shared by every label.
@@ -91,7 +189,7 @@ struct LabelRow: Identifiable, Equatable {
         let names = Set(fields.map { $0.lowercased() })
         let isTable = first.contains { "\t,;".contains($0) } || lines.count > 1 && names.contains(first.trimmingCharacters(in: .whitespaces).lowercased())
         if isTable, let table = try? CSV.parse(text), table[0].keys.contains(where: { names.contains($0.lowercased()) }) { return add(table: table) }
-        guard let f = fields.first else { message = "Every part is the same on all labels."; return }
+        guard let f = textField else { message = "Every part is the same on all labels."; return }
         rows = usedRows + lines.map { line in
             let cells = line.components(separatedBy: "\t")
             return LabelRow(values: Dictionary(zip(fields, cells), uniquingKeysWith: { a, _ in a }).merging([f: cells[0]]) { a, _ in a })
@@ -111,6 +209,10 @@ struct LabelRow: Identifiable, Equatable {
         let p = NSOpenPanel()
         p.allowedContentTypes = [.commaSeparatedText, .tabSeparatedText, .plainText]
         guard p.runModal() == .OK, let u = p.url else { return }
+        importTable(u)
+    }
+
+    private func importTable(_ u: URL) {
         do {
             let table = try CSV.parse(String(contentsOf: u, encoding: .utf8))
             let columns = Set(table[0].keys.map { $0.lowercased() })
@@ -127,6 +229,7 @@ extension Element.Kind {
         switch self {
         case .qr: "QR code"
         case .image: "Picture"
+        case .stack: "Two lines"
         default: rawValue.capitalized
         }
     }
@@ -137,6 +240,7 @@ extension Element.Kind {
         case .barcode: "barcode"
         case .image: "photo"
         case .line: "line.diagonal"
+        case .stack: "text.alignleft"
         default: "square.grid.2x2"
         }
     }
@@ -162,6 +266,9 @@ struct MainView: View {
     @State private var templates = TemplateStore().names()
     @State private var savingName = ""
     @State private var showSave = false
+    @State private var showSymbols = false
+    @State private var showNumbers = false
+    @State private var isDropping = false
     @State private var showStyle: Bool
     @FocusState private var focus: String?
 
@@ -180,6 +287,8 @@ struct MainView: View {
             toolbar.padding(.horizontal, 14).padding(.vertical, 10)
             Divider()
             HStack(spacing: 0) {
+                Gallery(doc: doc, templates: $templates, tapeMm: service.tapeMm) { savingName = ""; showSave = true }.frame(width: 196)
+                Divider()
                 rowList.frame(maxWidth: .infinity, maxHeight: .infinity)
                 if showStyle {
                     Divider()
@@ -192,7 +301,14 @@ struct MainView: View {
             Divider()
             footer.padding(14)
         }
-        .task { focus = doc.rows.first?.id.uuidString; _ = try? await service.refresh() }
+        .task { focusFirst(); _ = try? await service.refresh() }
+        .onChange(of: focus) { _, f in
+            // Typing in a field marks its part on the tape.
+            guard let f, let name = doc.fields.first(where: { f.hasSuffix("/" + $0) }) else { return }
+            if let i = doc.selected, doc.design.elements.indices.contains(i), LabelSpec([doc.design.elements[i]]).fields.contains(name) { return }
+            doc.selected = doc.design.elements.firstIndex { LabelSpec([$0]).fields.contains(name) }
+        }
+        .onChange(of: doc.design.fields) { _, _ in focusFirst() }
         .alert("Save design", isPresented: $showSave) {
             TextField("Name", text: $savingName)
             Button("Save") { attempt { try TemplateStore().save(doc.design, as: savingName); templates = TemplateStore().names() } }
@@ -200,6 +316,7 @@ struct MainView: View {
         }
     }
 
+    private func focusFirst() { if let r = doc.rows.first, let f = doc.fields.first { focus = focusKey(r, f) } }
     private func attempt(_ f: () throws -> Void) { do { try f(); doc.message = nil } catch { doc.message = error.localizedDescription } }
     private func later(_ f: @escaping () async throws -> Void) {
         doc.message = nil
@@ -222,15 +339,19 @@ struct MainView: View {
 
     private var toolbar: some View {
         HStack(spacing: 8) {
+            Image(systemName: "plus").foregroundStyle(.secondary)
             ForEach([Element.Kind.text, .qr, .barcode, .image], id: \.self) { k in
-                Button { add(k) } label: { Label(k.title, systemImage: k.symbol) }.help("Add \(k.title.lowercased())")
+                Button { add(k) } label: { Label(k.title, systemImage: k.symbol) }.help("Add \(k.title == "QR code" ? "QR code" : k.title.lowercased())")
             }
+            Button { showSymbols = true } label: { Label("Symbol", systemImage: "star") }.help("Add symbol")
+                .popover(isPresented: $showSymbols, arrowEdge: .bottom) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(40), spacing: 4), count: 7), spacing: 4) {
+                        ForEach(Symbols.all, id: \.self) { s in
+                            Button { doc.addPart(.text(s)); showSymbols = false } label: { Text(s).font(.system(size: 24)).frame(width: 40, height: 36).contentShape(Rectangle()) }.buttonStyle(.borderless).foregroundStyle(.primary)
+                        }
+                    }.padding(12)
+                }
             Spacer()
-            Menu {
-                ForEach(templates, id: \.self) { n in Button(n) { attempt { doc.design = try TemplateStore().load(n) } } }
-                if !templates.isEmpty { Divider() }
-                Button("Save design…") { savingName = ""; showSave = true }
-            } label: { Label("Saved", systemImage: "bookmark") }.fixedSize()
             Toggle(isOn: $showStyle) { Label("Style", systemImage: "slider.horizontal.3") }.toggleStyle(.button)
             printerMenu
         }.labelStyle(.titleAndIcon)
@@ -240,9 +361,8 @@ struct MainView: View {
         if k == .image {
             let p = NSOpenPanel(); p.allowedContentTypes = [.image]
             guard p.runModal() == .OK, let u = p.url else { return }
-            var e = Element(type: .image); e.path = u.path; doc.design.elements.append(e)
+            doc.addPicture(u)
         } else { doc.add(k) }
-        showStyle = true
     }
 
     private var printerMenu: some View {
@@ -269,15 +389,17 @@ struct MainView: View {
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 18) {
                 ForEach($doc.rows) { $row in
-                    RowView(row: $row, doc: doc, tapeMm: service.tapeMm, isFirst: row.id == first, continuing: continuing, focus: $focus) {
+                    RowView(row: $row, doc: doc, tapeMm: service.tapeMm, isFirst: row.id == first, continuing: continuing, focus: $focus, showStyle: $showStyle) {
                         doc.rows.removeAll { $0.id == row.id }
-                        if doc.rows.isEmpty { doc.rows = [LabelRow()] }
+                        if doc.rows.isEmpty { doc.rows = [doc.newRow()] }
                     }
                 }
                 if !doc.fields.isEmpty {
                     HStack {
-                        Button { let r = LabelRow(); doc.rows.append(r); focus = r.id.uuidString } label: { Label("Add label", systemImage: "plus") }
+                        Button { let r = doc.newRow(); doc.rows.append(r); if let f = doc.fields.first { focus = focusKey(r, f) } } label: { Label("Add label", systemImage: "plus") }
                             .keyboardShortcut("n")
+                        Button { showNumbers = true } label: { Label("1 2 3", systemImage: "number") }.help("Count up")
+                            .popover(isPresented: $showNumbers, arrowEdge: .bottom) { SeriesForm(doc: doc) { showNumbers = false } }
                         Menu("List") {
                             Button("Paste list") {
                                 doc.message = nil
@@ -285,12 +407,14 @@ struct MainView: View {
                             }
                             Button("Open CSV…") { doc.message = nil; doc.importCSV() }
                             Divider()
-                            Button("Remove all") { doc.rows = [LabelRow()] }
+                            Button("Remove all") { doc.rows = [doc.newRow()] }
                         }.fixedSize()
                     }.controlSize(.large)
                 }
             }.padding(18)
         }.background(Color(nsColor: .underPageBackgroundColor).opacity(0.35))
+            .overlay { if isDropping { RoundedRectangle(cornerRadius: 10).stroke(Color.accentColor, lineWidth: 4).padding(4) } }
+            .dropDestination(for: URL.self) { urls, _ in doc.drop(urls) } isTargeted: { isDropping = $0 }
     }
 
     // MARK: Bottom
@@ -307,12 +431,88 @@ struct MainView: View {
                 Label("\(j.total)", systemImage: "checkmark.circle.fill").foregroundStyle(.green).help("Printed")
             }
             if let p = plan { Label("\(Int(p.tapeUsedMm.rounded())) mm", systemImage: "ruler").foregroundStyle(.secondary).help("Tape used") }
-            Button { attempt { _ = try service.submit(doc.job()) } } label: {
+            Button { attempt { _ = try service.submit(doc.job()); doc.remember() } } label: {
                 Label(count > 1 ? "Print \(count)" : "Print", systemImage: "printer.fill")
             }
             .keyboardShortcut("p").buttonStyle(BigButton())
             .disabled(count == 0 || running != nil)
         }
+    }
+}
+
+func focusKey(_ row: LabelRow, _ field: String) -> String { row.id.uuidString + "/" + field }
+
+/// "Box 01" and a count.
+struct SeriesForm: View {
+    @ObservedObject var doc: Document
+    let done: () -> Void
+    @State private var first = "1"
+    @State private var count = 10
+
+    private var values: [String]? { try? Batch.series(from: first, count: count) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                TextField("1", text: $first).textFieldStyle(.roundedBorder).frame(width: 130).font(.title3)
+                Stepper("× \(count)", value: $count, in: 2...PrintJob.maxLabels).fixedSize()
+            }
+            Text(values.map { "\($0[0]), \($0[1]) … \($0.last!)" } ?? " ").foregroundStyle(.secondary).lineLimit(1)
+            Button("Add \(count)") {
+                guard let v = values, let f = doc.textField else { return }
+                doc.rows = doc.usedRows + v.map { var r = doc.newRow(); r.values[f] = $0; return r }
+                done()
+            }.keyboardShortcut(.defaultAction).disabled(values == nil)
+        }.padding(16)
+    }
+}
+
+/// Designs to start from, as pictures of the tape.
+struct Gallery: View {
+    @ObservedObject var doc: Document
+    @Binding var templates: [String]
+    let tapeMm: Int
+    let save: () -> Void
+    private let starters = Starter.all()
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 8) {
+                header("New")
+                ForEach(starters) { s in tile(s.title, s.design, s.sample) { doc.open(s) } }
+                if !doc.recents.isEmpty {
+                    header("Recent").padding(.top, 8)
+                    ForEach(doc.recents, id: \.self) { r in
+                        tile(r.rows.count > 1 ? "\(r.rows.count)" : nil, r.design, r.rows.first?.values ?? [:]) { doc.open(r) }
+                            .contextMenu { Button("Remove") { try? RecentStore().remove(r); doc.recents = RecentStore().load() } }
+                    }
+                }
+                HStack {
+                    header("Saved")
+                    Spacer()
+                    Button(action: save) { Image(systemName: "plus") }.buttonStyle(.borderless).help("Save this design").accessibilityLabel("Save this design")
+                }.padding(.top, 8)
+                ForEach(templates, id: \.self) { n in
+                    if let d = try? TemplateStore().load(n) {
+                        tile(n, d, Dictionary(uniqueKeysWithValues: d.fields.map { ($0, "Abc") })) { doc.open(template: d) }
+                            .contextMenu { Button("Move to Trash") { try? TemplateStore().delete(n); templates = TemplateStore().names() } }
+                    }
+                }
+            }.padding(12)
+        }
+    }
+
+    private func header(_ t: String) -> some View { Text(t).font(.headline).foregroundStyle(.secondary) }
+
+    private func tile(_ title: String?, _ design: LabelSpec, _ values: [String: String], _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 3) {
+                if let l = try? design.filled(with: values), case .success(let r) = RenderCache.render(l, tapeMm, .strip) { TapeImage(label: r, height: 32) }
+                if let title { Text(title).font(.caption) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).padding(6)
+            .background(RoundedRectangle(cornerRadius: 7).fill(Color.gray.opacity(0.1))).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(title ?? values.values.sorted().joined(separator: ", "))
     }
 }
 
@@ -455,11 +655,62 @@ struct TapeImage: View {
             let ratio = CGFloat(i.width) / CGFloat(i.height)
             // Long labels are squeezed to the window; the shape stays right.
             Image(decorative: i, scale: 2).resizable().aspectRatio(ratio, contentMode: .fit)
+                .overlay(Rectangle().stroke(.gray.opacity(0.6), lineWidth: 1))
                 .frame(idealWidth: height * ratio, maxWidth: height * ratio, idealHeight: height)
                 .fixedSize(horizontal: false, vertical: true)
-                .overlay(Rectangle().stroke(.gray.opacity(0.6), lineWidth: 1))
                 .shadow(color: .black.opacity(0.15), radius: 2, y: 1)
         }
+    }
+}
+
+/// Makes the parts in a picture of a label clickable and movable. One gesture covers the whole
+/// label and works out the part from the position, so neighbouring parts can't take each other's clicks.
+struct PartsOverlay: View {
+    let label: RenderedLabel
+    @ObservedObject var doc: Document
+    let visible: [Int]
+    let pick: (Int) -> Void
+    @State private var dragged: RenderedLabel.Part?
+    @State private var offset = 0.0
+    @State private var hovered: Int?
+
+    var body: some View {
+        GeometryReader { g in
+            let k = g.size.width / Double(label.bitmap.width)
+            ZStack(alignment: .topLeading) {
+                Color.clear
+                ForEach(label.parts.filter { visible.indices.contains($0.index) }, id: \.self) { p in
+                    let i = visible[p.index]
+                    RoundedRectangle(cornerRadius: 3)
+                        .stroke(Color.accentColor.opacity(doc.selected == i && doc.design.elements.count > 1 || dragged == p ? 1 : hovered == i ? 0.45 : 0), lineWidth: 2)
+                        .frame(width: Double(p.width) * k + 6, height: g.size.height - 6)
+                        .offset(x: Double(p.x) * k - 3 + (dragged == p ? offset : 0), y: 3)
+                }
+            }
+            .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                if case .active(let at) = phase { hovered = part(at.x / k).map { visible[$0.index] } } else { hovered = nil }
+            }
+            .gesture(DragGesture(minimumDistance: 0).onChanged { v in
+                if abs(v.translation.width) > 5 || dragged != nil { dragged = part(v.startLocation.x / k); offset = v.translation.width }
+            }.onEnded { v in
+                if let p = part(v.startLocation.x / k) {
+                    if dragged == nil { pick(visible[p.index]) } else if let to = label.place(p, movedBy: v.translation.width / k), visible.indices.contains(to) {
+                        doc.movePart(visible[p.index], to: visible[to])
+                    }
+                }
+                dragged = nil; offset = 0
+            })
+            .contextMenu {
+                if let h = hovered ?? doc.selected { Button("Remove") { doc.removePart(h) }.disabled(doc.design.elements.count == 1) }
+            }
+        }
+    }
+
+    /// The part at a position in dots, or the nearest one.
+    private func part(_ x: Double) -> RenderedLabel.Part? {
+        func distance(_ p: RenderedLabel.Part) -> Double { max(Double(p.x) - x, x - Double(p.x + p.width), 0) }
+        return label.parts.filter { visible.indices.contains($0.index) }.min { distance($0) < distance($1) }
     }
 }
 
@@ -483,15 +734,16 @@ struct RowView: View {
     @ObservedObject var doc: Document
     let tapeMm: Int, isFirst: Bool, continuing: Bool
     var focus: FocusState<String?>.Binding
+    @Binding var showStyle: Bool
     let remove: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top) {
-                ForEach(Array(doc.fields.enumerated()), id: \.element) { i, f in
+                ForEach(doc.fields, id: \.self) { f in
                     TextField(f, text: Binding(get: { row.values[f] ?? "" }, set: { row.values[f] = $0 }), axis: .vertical)
                         .multilineBox().font(.title3)
-                        .focused(focus, equals: i == 0 ? row.id.uuidString : row.id.uuidString + f)
+                        .focused(focus, equals: focusKey(row, f))
                 }
                 Stepper("× \(row.copies)", value: $row.copies, in: 1...200).fixedSize().help("Copies")
                 Button(action: remove) { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }.buttonStyle(.borderless)
@@ -499,6 +751,12 @@ struct RowView: View {
             }.frame(maxWidth: 640)
             preview
         }
+    }
+
+    /// Clicking a part goes to its text, or to its style if it has none of its own on this label.
+    private func pick(_ i: Int) {
+        doc.selected = i
+        if let f = LabelSpec([doc.design.elements[i]]).fields.first { focus.wrappedValue = focusKey(row, f) } else { showStyle = true }
     }
 
     /// The first copy can have a longer blank end than the rest, so both are shown.
@@ -513,7 +771,7 @@ struct RowView: View {
             ForEach(results.indices, id: \.self) { i in
                 switch results[i] {
                 case .success(let l):
-                    TapeImage(label: l).opacity(doc.isEmpty(row) ? 0.35 : 1)
+                    TapeImage(label: l).opacity(doc.isEmpty(row) ? 0.35 : 1).overlay { PartsOverlay(label: l, doc: doc, visible: doc.visibleParts(row), pick: pick) }
                     if doc.finish == .strip { DashedLine().frame(height: 64) } else if doc.finish == .each || i + 1 < results.count { Snip(size: 15) }
                     if !l.warnings.isEmpty {
                         Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).help(l.warnings.joined(separator: " ")).accessibilityLabel(l.warnings.joined(separator: " "))
@@ -521,6 +779,10 @@ struct RowView: View {
                 case .failure(let e): if i == 0 { Label(e.localizedDescription, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red) }
                 }
             }
+            Group {
+                if let r = doc.range(row) { Button { doc.expand(row) } label: { Label("\(r.labels.count) labels", systemImage: "square.stack") } }
+                if let i = doc.link(row) { Button { doc.makeQR(i) } label: { Label("QR code", systemImage: "qrcode") } }
+            }.controlSize(.large).padding(.leading, 8)
             if isFirst, !continuing, doc.finish != .strip, doc.lead == .cut {
                 Rectangle().fill(.white).frame(width: 64 * 11 / Double(tapeMm), height: 64).overlay(Rectangle().stroke(.gray.opacity(0.6))).opacity(0.5)
             }
@@ -546,13 +808,13 @@ struct StylePanel: View {
     @ObservedObject var doc: Document
 
     var body: some View {
-        ScrollView {
+        ScrollViewReader { reader in ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 ForEach(doc.design.elements.indices, id: \.self) { i in
                     let e = doc.design.elements[i]
                     GroupBox {
                         VStack(alignment: .leading, spacing: 8) {
-                            if e.field != nil || e.content != nil {
+                            if e.field != nil || e.content.map({ !$0.contains("{{") }) == true {
                                 Picker("Content", selection: Binding(get: { e.field == nil }, set: { doc.setShared(i, $0) })) {
                                     Text("Each its own").tag(false); Text("All the same").tag(true)
                                 }.pickerStyle(.segmented).labelsHidden()
@@ -561,16 +823,17 @@ struct StylePanel: View {
                                 get: { i < doc.design.elements.count ? doc.design.elements[i] : .text("") },
                                 set: { if i < doc.design.elements.count { doc.design.elements[i] = $0 } }))
                         }.padding(4)
+                        .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.accentColor.opacity(doc.selected == i && doc.design.elements.count > 1 ? 1 : 0), lineWidth: 2).padding(-4))
                     } label: {
                         HStack {
                             Label(e.type.title, systemImage: e.type.symbol).font(.headline)
                             Spacer()
                             if doc.design.elements.count > 1 {
-                                Button { doc.design.elements.swapAt(i, i - 1) } label: { Image(systemName: "arrow.left") }.disabled(i == 0).help("Move left").accessibilityLabel("Move left")
-                                Button { doc.design.elements.remove(at: i) } label: { Image(systemName: "trash") }.help("Remove").accessibilityLabel("Remove")
+                                Button { doc.movePart(i, to: i - 1) } label: { Image(systemName: "arrow.left") }.disabled(i == 0).help("Move left").accessibilityLabel("Move left")
+                                Button { doc.removePart(i) } label: { Image(systemName: "trash") }.help("Remove").accessibilityLabel("Remove")
                             }
                         }.buttonStyle(.borderless)
-                    }
+                    }.id(i)
                 }
                 Picker("Border", selection: or($doc.design.border, .none)) { ForEach(LabelSpec.Border.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) } }
                 if doc.finish != .strip {
@@ -596,7 +859,7 @@ struct StylePanel: View {
                     }.padding(.top, 8)
                 }
             }.padding(14)
-        }
+        }.onChange(of: doc.selected) { _, i in if let i { withAnimation { reader.scrollTo(i) } } } }
     }
 
     private func number(_ t: String, _ v: Binding<Double>, _ r: ClosedRange<Double>) -> some View {
@@ -619,7 +882,7 @@ struct ElementEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             // Content with its own column is typed in the list.
-            if element.content != nil, element.field == nil {
+            if let c = element.content, element.field == nil, !c.hasPrefix("WIFI:") {
                 TextField(element.type.title, text: or($element.content, ""), axis: .vertical).multilineBox()
             }
             switch element.type {

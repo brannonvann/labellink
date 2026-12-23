@@ -31,6 +31,7 @@ try:
     before = open(home + "/simulated.bin", "rb").read().count(b"\x1b\x7b\x07\x4c")
     assert "printed 4" in run("print", "1", "2", "3", "4", "--cut", "strip")
     assert open(home + "/simulated.bin", "rb").read().count(b"\x1b\x7b\x07\x4c") == before + 1, "a strip is one page"
+    assert "Simulated" in run("probe") and "ST:00" in run("probe")
     # Holding: the next print continues the same job, and feed ends it.
     starts = lambda: open(home + "/simulated.bin", "rb").read().count(b"\x1b\x7b\x07\x7b")
     before = starts()

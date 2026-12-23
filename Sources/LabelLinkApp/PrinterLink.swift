@@ -51,6 +51,30 @@ func pause(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(
         throw LabelError("Can't reach \(name). Check that it's switched on, close to the Mac, and not connected to a phone.")
     }
 
+    /// What someone adding a model needs to know. Leaves out the Bluetooth address, so it can be posted in public.
+    /// Only asks for status: nothing is fed or printed.
+    func report() async -> String {
+        _ = device.performSDPQuery(nil)
+        await pause(3)
+        var out = ["Name: \(name)"]
+        for s in device.services as? [IOBluetoothSDPServiceRecord] ?? [] {
+            var ch: BluetoothRFCOMMChannelID = 0
+            let hasChannel = s.getRFCOMMChannelID(&ch) == kIOReturnSuccess
+            func number(_ id: BluetoothSDPServiceAttributeID) -> String? { s.getAttributeDataElement(id)?.getNumberValue().map { String(format: "0x%04X", $0.intValue) } }
+            if let v = number(0x0201), let p = number(0x0202) { out.append("Device ID: vendor \(v), product \(p)") }
+            if hasChannel { out.append("Service: \(s.getServiceName() ?? "unnamed"), RFCOMM channel \(ch)") }
+        }
+        do {
+            try await open()
+            out.append("Connection: opened channel \(serialChannel())")
+            do { out.append("Status: \(try await status().raw)") } catch {
+                out.append("Status: not understood. Bytes received: \(received.isEmpty ? "none" : received.prefix(256).map { String(format: "%02X", $0) }.joined(separator: " "))")
+            }
+        } catch { out.append("Connection: \(error.localizedDescription)") }
+        await close()
+        return out.joined(separator: "\n")
+    }
+
     private func serialChannel() -> BluetoothRFCOMMChannelID {
         for s in device.services as? [IOBluetoothSDPServiceRecord] ?? [] {
             var id: BluetoothRFCOMMChannelID = 0
@@ -125,16 +149,25 @@ func pause(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(
     private var found: IOBluetoothDevice?
     private static let key = "printerAddress"
 
-    static func isSupported(_ d: IOBluetoothDevice) -> Bool { (d.name ?? "").uppercased().contains("LW-600P") }
+    /// A model someone is trying out with `labellink use`.
+    static var trying: String? {
+        get { UserDefaults.standard.string(forKey: "tryPrinter") }
+        set { UserDefaults.standard.set(newValue, forKey: "tryPrinter"); UserDefaults.standard.removeObject(forKey: key) }
+    }
+    private let names: [String]
+    init(names: [String]) { self.names = names.map { $0.uppercased() } }
+    private static func matches(_ d: IOBluetoothDevice, _ names: [String]) -> Bool { names.contains { (d.name ?? "").uppercased().contains($0.uppercased()) } }
+    private func isWanted(_ d: IOBluetoothDevice) -> Bool { Self.matches(d, names) }
     static func remember(_ d: IOBluetoothDevice) { UserDefaults.standard.set(d.addressString, forKey: key) }
 
-    static func find() async throws -> IOBluetoothDevice {
+    static func find(_ wanted: [String]? = nil) async throws -> IOBluetoothDevice {
+        let names = wanted ?? trying.map { [$0] } ?? Printers.supported
         if IOBluetoothHostController.default()?.powerState == kBluetoothHCIPowerStateOFF { throw LabelError("Bluetooth is off on this Mac.") }
-        let paired = (IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] ?? []).filter(isSupported)
+        let paired = (IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice] ?? []).filter { matches($0, names) }
         let last = UserDefaults.standard.string(forKey: key)
         if let d = paired.first(where: { $0.addressString == last }) ?? paired.first { return d }
-        guard let d = await PrinterFinder().search() else {
-            throw LabelError("No LW-600P found. Switch the printer on, turn on its Bluetooth, and keep it near the Mac.")
+        guard let d = await PrinterFinder(names: names).search() else {
+            throw LabelError("No \(names[0]) found. Switch the printer on, turn on its Bluetooth, and keep it near the Mac.")
         }
         return d
     }
@@ -145,11 +178,11 @@ func pause(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(
         guard q.start() == kIOReturnSuccess else { return nil }
         _ = await wait(25, until: { finished || found != nil })
         q.stop()
-        return found ?? (q.foundDevices() as? [IOBluetoothDevice] ?? []).first(where: Self.isSupported)
+        return found ?? (q.foundDevices() as? [IOBluetoothDevice] ?? []).first(where: isWanted)
     }
-    func deviceInquiryDeviceFound(_ q: IOBluetoothDeviceInquiry!, device: IOBluetoothDevice!) { if Self.isSupported(device) { found = device } }
+    func deviceInquiryDeviceFound(_ q: IOBluetoothDeviceInquiry!, device: IOBluetoothDevice!) { if isWanted(device) { found = device } }
     func deviceInquiryDeviceNameUpdated(_ q: IOBluetoothDeviceInquiry!, device: IOBluetoothDevice!, devicesRemaining: UInt32) {
-        if Self.isSupported(device) { found = device }
+        if isWanted(device) { found = device }
     }
     func deviceInquiryComplete(_ q: IOBluetoothDeviceInquiry!, error: IOReturn, aborted: Bool) { finished = true }
 }

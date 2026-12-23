@@ -1,0 +1,30 @@
+name: Printer report
+description: Tell us how labellink gets on with another printer
+title: "Printer: "
+labels: ["printer"]
+body:
+  - type: input
+    id: model
+    attributes:
+      label: Model
+      placeholder: Epson LW-C410
+    validations:
+      required: true
+  - type: input
+    id: tape
+    attributes:
+      label: Tape loaded
+      placeholder: 12 mm
+  - type: textarea
+    id: probe
+    attributes:
+      label: Report
+      description: Turn the printer on and run `labellink probe` followed by part of its Bluetooth name. Nothing is printed.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: printed
+    attributes:
+      label: Did you print something?
+      description: Say what came out, and drop in a photo of the tape if you can.

@@ -10,8 +10,22 @@ public struct RenderedLabel: Sendable {
     public var warnings: [String]
     /// Columns at the right end that are already past the print head, so they aren't sent.
     public var leadDots = 0
+    /// Where each part sits, by its index in the label. A cable flag has every part twice.
+    public var parts: [Part] = []
+    public struct Part: Hashable, Sendable { public var index: Int, x: Int, width: Int }
     /// What goes to the printer.
     public var page: Bitmap { bitmap.droppingBlankEnd(atMost: leadDots, minimum: 1) }
+    /// The new place in the row for a part dragged `by` dots, counting from the first part.
+    public func place(_ p: Part, movedBy by: Double) -> Int? {
+        // Of a cable flag, only the half the part is in.
+        let count = (parts.map(\.index).max() ?? 0) + 1
+        guard let at = parts.firstIndex(of: p), count > 1 else { return nil }
+        let half = parts[(at / count * count)..<(at / count * count + count)]
+        func middle(_ q: Part) -> Double { Double(q.x) + Double(q.width) / 2 }
+        let before = half.filter { $0 != p && middle($0) < middle(p) + by }.count
+        // Turned labels run the other way.
+        return half.first!.x > half.last!.x ? count - 1 - before : before
+    }
     public var lengthMm: Double { Tape.mm(fromDots: bitmap.width) }
 
     /// Preview that includes the tape edge the print head can't reach.
@@ -69,12 +83,12 @@ public enum Renderer {
         let wrap = Tape.dots(fromMm: spec.flagWrapMm ?? 0)
         var ctx = Context()
 
-        func build(_ shrink: Double) throws -> Bitmap {
+        func build(_ shrink: Double) throws -> (bitmap: Bitmap, widths: [Int]) {
             ctx.shrink = shrink; ctx.warnings = []
-            return try row(spec.elements, height: innerHeight, gap: gap, &ctx)
+            return try measuredRow(spec.elements, height: innerHeight, gap: gap, &ctx)
         }
 
-        var content = try build(1)
+        var (content, widths) = try build(1)
         var sectionWidth = content.width + 2 * sideInset
         if let lengthMm = fixed {
             func available() -> Int { (Tape.dots(fromMm: lengthMm) - left - right - (sections - 1) * wrap) / sections }
@@ -84,16 +98,16 @@ public enum Renderer {
             let room = sectionWidth - 2 * sideInset
             if content.width > room {
                 // Shrink text (nothing else can shrink) to the largest size that fits.
-                var lo = 0.0, hi = 1.0, best: Bitmap?
+                var lo = 0.0, hi = 1.0, best: (bitmap: Bitmap, widths: [Int])?
                 for _ in 0..<12 {
                     let mid = (lo + hi) / 2
                     let b = try build(max(mid, 0.02))
-                    if b.width <= room { best = b; lo = mid } else { hi = mid }
+                    if b.bitmap.width <= room { best = b; lo = mid } else { hi = mid }
                 }
                 guard let best else {
                     throw LabelError("The content needs more than \(fmt(lengthMm)) mm. Make the label longer or remove something.")
                 }
-                content = best
+                (content, widths) = best
                 if lo < 0.35 { ctx.warnings.append("Text was shrunk to \(Int(lo * 100))% to fit \(fmt(lengthMm)) mm.") }
             }
         } else {
@@ -122,9 +136,15 @@ public enum Renderer {
         let start = (spec.rotate180 == true) != (spec.mirror == true) ? right : left
         var out = Bitmap(width: total, height: height)
         for i in 0..<sections { out.draw(section, x: start + i * (sectionWidth + wrap), y: 0) }
+        var parts: [RenderedLabel.Part] = []
+        for i in 0..<sections {
+            var x = start + i * (sectionWidth + wrap) + sideInset + dx
+            for (n, w) in widths.enumerated() { parts.append(.init(index: n, x: x, width: w)); x += w + gap }
+        }
+        if (spec.rotate180 == true) != (spec.mirror == true) { for i in parts.indices { parts[i].x = total - parts[i].x - parts[i].width } }
         if spec.rotate180 == true { out = out.rotated(quarterTurns: 2) }
         if spec.mirror == true { out = out.mirrored() }
-        return RenderedLabel(bitmap: out, tapeMm: tapeMm, warnings: ctx.warnings, leadDots: leadDots)
+        return RenderedLabel(bitmap: out, tapeMm: tapeMm, warnings: ctx.warnings, leadDots: leadDots, parts: parts)
     }
 
     static func fmt(_ v: Double) -> String { v == v.rounded() ? String(Int(v)) : String(format: "%.1f", v) }
@@ -134,6 +154,10 @@ public enum Renderer {
     // MARK: Layout
 
     private static func row(_ elements: [Element], height: Int, gap: Int, _ ctx: inout Context) throws -> Bitmap {
+        try measuredRow(elements, height: height, gap: gap, &ctx).bitmap
+    }
+
+    private static func measuredRow(_ elements: [Element], height: Int, gap: Int, _ ctx: inout Context) throws -> (bitmap: Bitmap, widths: [Int]) {
         let parts = try elements.map { try element($0, height: height, gap: gap, &ctx) }
         var out = Bitmap(width: parts.reduce(0) { $0 + $1.width } + gap * max(0, parts.count - 1), height: height)
         var x = 0
@@ -141,7 +165,7 @@ public enum Renderer {
             out.draw(p, x: x, y: (height - p.height) / 2)
             x += p.width + gap
         }
-        return out
+        return (out, parts.map(\.width))
     }
 
     private static func stack(_ e: Element, height: Int, gap: Int, _ ctx: inout Context) throws -> Bitmap {
@@ -216,6 +240,14 @@ public enum Renderer {
         let ls = (e.text ?? "").replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
             .map { CTLineCreateWithAttributedString(NSAttributedString(string: $0, attributes: attrs)) }
         return (ls, f, ls.map { CGFloat(CTLineGetTypographicBounds($0, nil, nil, nil)) }.max() ?? 0)
+    }
+
+    static func usesEmoji(_ text: String) throws -> Bool {
+        try lines(.text(text), size: 40).lines.contains { l in
+            (CTLineGetGlyphRuns(l) as! [CTRun]).contains {
+                (CTFontCopyPostScriptName((CTRunGetAttributes($0) as NSDictionary)[kCTFontAttributeName] as! CTFont) as String).contains("Emoji")
+            }
+        }
     }
 
     private static func textBitmap(_ e: Element, size: CGFloat) throws -> Bitmap {

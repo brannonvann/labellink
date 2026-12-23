@@ -11,6 +11,10 @@ python3 Tests/smoke.py    # app, command line tool and MCP server together, simu
 
 Neither needs a printer. To try the window without one: `LABELLINK_SIMULATE=1 LABELLINK_HOME=/tmp/labellink .build/debug/LabelLinkApp`. Say in your pull request whether you also printed on real tape, and on which model and width.
 
+## Add a printer
+
+See [docs/NEW-PRINTER.md](docs/NEW-PRINTER.md).
+
 ## Layout
 
 | Where | What's in it |
