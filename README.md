@@ -96,8 +96,8 @@ Open the app once first, so macOS can ask about Bluetooth. After that the MCP se
   ```
 
 - **Other clients that run local MCP servers:** the same command, with `mcp` as its argument.
-- **Codex, and Codex in the ChatGPT desktop app:** `codex mcp add labellink -- /Applications/labellink.app/Contents/Helpers/labellink mcp`. In the desktop app you can also add it under Settings → MCP servers. They share the setting.
-- **ChatGPT on the web:** it can't start programs on your Mac, so it needs OpenAI's [Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels). Point its `tunnel-client` at the same command, then pick **Tunnel** when you [add a custom MCP server](https://developers.openai.com/api/docs/guides/developer-mode). Your ChatGPT plan or workspace must allow custom MCP servers. This route hasn't been tried yet.
+- **ChatGPT desktop app and Codex:** `codex mcp add labellink -- /Applications/labellink.app/Contents/Helpers/labellink mcp`. Without the `codex` command, use Settings → MCP servers → Add server in the ChatGPT app: choose STDIO and give the same command, with `mcp` as its argument. Then quit and reopen ChatGPT. The two share the setting. Tested with the Codex that comes inside the ChatGPT app: it read the printer and previewed a set.
+- **ChatGPT on the web:** it can't start programs on your Mac, so it needs OpenAI's [Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels). Point its `tunnel-client` at the same command, then pick **Tunnel** when you [add a custom MCP server](https://developers.openai.com/api/docs/guides/developer-mode). Your ChatGPT plan or workspace must allow custom MCP servers. This web route hasn't been tried yet.
 - **Clients that need a URL:** `labellink mcp --http` serves `http://127.0.0.1:8765/mcp`. It only listens on your Mac and needs the token it saves for you.
 
 **2. Add the skill (optional)**
