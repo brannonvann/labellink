@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""End-to-end check without a printer: simulated app + command line tool + MCP over stdio and HTTP."""
+import base64, json, os, socket, subprocess, sys, tempfile, time, urllib.error, urllib.request
+
+root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+bins = subprocess.check_output(["swift", "build", "--show-bin-path"], cwd=root, text=True).strip()
+home = tempfile.mkdtemp(prefix="lb", dir="/tmp")
+env = {**os.environ, "LABELLINK_HOME": home, "LABELLINK_SIMULATE": "1"}
+cli = bins + "/labellink-cli"
+procs = []
+
+def run(*a, ok=True, **k):
+    r = subprocess.run([cli, *a], env=env, text=True, capture_output=True, timeout=40, **k)
+    assert (r.returncode == 0) == ok, (a, r.stdout, r.stderr)
+    return (r.stdout + r.stderr).strip()
+
+def meta(**p):
+    return {**p, "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}}
+
+try:
+    procs.append(subprocess.Popen([bins + "/LabelLinkApp", "--background"], env=env, stderr=subprocess.DEVNULL))
+    for _ in range(100):
+        if os.path.exists(home + "/service.sock"): break
+        time.sleep(0.05)
+    assert "12 mm" in run("status")
+    assert "printed 3" in run("print", "A", "B", "C", "--cut", "end")
+    stream = open(home + "/simulated.bin", "rb").read()
+    assert stream.count(b"\x1b\x7b\x07\x4c") == 3, "three pages in one job"
+    assert stream.count(b"\x1b\x7b\x07\x7b") == 1, "one job start"
+    assert b"\x1b\x7b\x07\x43\x01\x00\x01\x01" in stream, "cut at the end"
+    assert "24 mm tape, but 12 mm" in run("print", "x", "--tape", "24", ok=False)
+    assert "Row 1" in run("print", "{{nope}}", "--set", "a=1", ok=False)
+    png = home + "/p.png"
+    assert "10 label(s)" in run("preview", "Bin {{n}}", "--sequence", "001:10", "-o", png)
+    assert open(png, "rb").read(4) == b"\x89PNG"
+    open(home + "/t.json", "w").write('{"elements":[{"type":"qr","data":"{{code}}"},{"type":"text","text":"{{name}}"}]}')
+    run("template", "save", "Bins", home + "/t.json")
+    open(home + "/l.csv", "w").write("code,name\n1,Bolts\n2,Nuts\n")
+    assert "printed 2" in run("print", "--template", "Bins", "--csv", home + "/l.csv")
+
+    # MCP, old handshake and new stateless style, over stdio.
+    msgs = [
+        {"id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}},
+        {"method": "notifications/initialized"},
+        {"id": 2, "method": "tools/list"},
+        {"id": 3, "method": "tools/call", "params": {"name": "preview_labels", "arguments": {"texts": ["One", "Two"]}}},
+        {"id": 4, "method": "tools/call", "params": {"name": "print_labels", "arguments": {"template": "Bins", "rows": [{"code": "7", "name": "Seven"}]}}},
+        {"id": 5, "method": "server/discover", "params": meta()},
+        {"id": 6, "method": "tools/list", "params": {"_meta": {"io.modelcontextprotocol/protocolVersion": "1900-01-01"}}},
+        {"id": 7, "method": "tools/call", "params": {"name": "print_labels", "arguments": {"texts": []}}},
+        {"id": 8, "method": "nope"},
+        {"id": 9, "method": "tools/call", "params": meta(name="printer_status", arguments={})},
+    ]
+    out = run("mcp", input="".join(json.dumps({"jsonrpc": "2.0", **m}) + "\n" for m in msgs))
+    r = {m["id"]: m for m in map(json.loads, out.splitlines())}
+    assert len(r) == 9
+    assert r[1]["result"]["protocolVersion"] == "2025-06-18"
+    assert len(r[2]["result"]["tools"]) == 9
+    image = r[3]["result"]["content"][1]
+    assert image["mimeType"] == "image/png" and base64.b64decode(image["data"])[:4] == b"\x89PNG"
+    assert "printed 1" in r[4]["result"]["content"][0]["text"]
+    assert r[5]["result"]["resultType"] == "complete" and "2026-07-28" in r[5]["result"]["supportedVersions"]
+    assert r[6]["error"]["code"] == -32022 and r[7]["result"]["isError"] and r[8]["error"]["code"] == -32601
+    assert r[9]["result"]["resultType"] == "complete"
+
+    # HTTP: needs the token, refuses foreign origins and local files.
+    s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
+    procs.append(subprocess.Popen([cli, "mcp", "--http", "--port", str(port)], env=env, stdout=subprocess.DEVNULL))
+    def post(path, body, **h):
+        q = urllib.request.Request(f"http://127.0.0.1:{port}{path}", json.dumps({"jsonrpc": "2.0", "id": 1, **body}).encode(),
+                                   {"Content-Type": "application/json", **{k.replace("_", "-"): v for k, v in h.items()}})
+        try:
+            with urllib.request.urlopen(q, timeout=20) as f: return f.status, json.loads(f.read() or b"null")
+        except urllib.error.HTTPError as e: return e.code, json.loads(e.read() or b"null")
+    for _ in range(100):
+        try: socket.create_connection(("127.0.0.1", port), 1).close(); break
+        except OSError: time.sleep(0.05)
+    token = open(home + "/http-token").read()
+    assert os.stat(home + "/http-token").st_mode & 0o77 == 0 and os.stat(home + "/service.sock").st_mode & 0o77 == 0
+    lst = {"method": "tools/list"}
+    assert post("/mcp", lst)[0] == 401 and post("/mcp/wrong", lst)[0] == 404
+    assert post("/mcp/" + token, lst, Origin="https://evil.example")[0] == 403
+    assert post("/mcp/" + token, lst)[0] == 200 and post("/mcp", lst, Authorization="Bearer " + token)[0] == 200
+    new = {"method": "tools/call", "params": meta(name="printer_status", arguments={})}
+    assert post("/mcp/" + token, new)[0] == 400, "modern requests need matching headers"
+    code, body = post("/mcp/" + token, new, MCP_Protocol_Version="2026-07-28", Mcp_Method="tools/call", Mcp_Name="printer_status")
+    assert code == 200 and "12 mm" in body["result"]["content"][0]["text"]
+    img = {"method": "tools/call", "params": {"name": "preview_labels", "arguments": {"labels": [{"elements": [{"type": "image", "path": "/etc/hosts"}]}]}}}
+    assert "aren't allowed" in post("/mcp/" + token, img)[1]["result"]["content"][0]["text"]
+    print("smoke test passed")
+finally:
+    for p in procs: p.terminate()

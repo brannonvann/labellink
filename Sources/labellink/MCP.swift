@@ -1,0 +1,274 @@
+import Foundation
+import LabelCore
+
+typealias JSON = [String: Any]
+
+/// Transport-independent MCP server. Speaks both the stateless 2026-07-28 revision and the
+/// older `initialize` handshake, since clients are split between them.
+struct MCPServer: Sendable {
+    static let modern = "2026-07-28"
+    static let legacy = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+    static let versionKey = "io.modelcontextprotocol/protocolVersion"
+
+    /// Remote callers must not make the Mac print files from its disk.
+    var allowLocalFiles = true
+
+    static let instructions = """
+    Prints labels on an Epson LabelWorks LW-600P over Bluetooth. Printing uses real tape, so call \
+    preview_labels first and look at the picture unless the user has already approved this exact design. \
+    Put many labels in one print_labels call: it wastes less tape than separate calls. \
+    If a print fails after labels were sent, ask the user what came out before printing again.
+    """
+
+    struct RPCError: Error { var code: Int; var message: String; var data: JSON? }
+
+    /// Returns nil for notifications.
+    func handle(_ message: JSON) -> JSON? {
+        guard let id = message["id"], !(id is NSNull) else { return nil }
+        do {
+            guard let method = message["method"] as? String else { throw RPCError(code: -32600, message: "Missing method") }
+            return ["jsonrpc": "2.0", "id": id, "result": try dispatch(method, message["params"] as? JSON ?? [:])]
+        } catch let e as RPCError {
+            var err: JSON = ["code": e.code, "message": e.message]
+            if let d = e.data { err["data"] = d }
+            return ["jsonrpc": "2.0", "id": id, "error": err]
+        } catch { return ["jsonrpc": "2.0", "id": id, "error": ["code": -32603, "message": error.localizedDescription]] }
+    }
+
+    private func dispatch(_ method: String, _ params: JSON) throws -> JSON {
+        let info: JSON = ["name": "labellink", "title": "labellink", "version": version]
+        let requested = (params["_meta"] as? JSON)?[Self.versionKey] as? String
+        if let requested, requested != Self.modern {
+            throw RPCError(code: -32022, message: "Unsupported protocol version", data: ["supported": [Self.modern] + Self.legacy, "requested": requested])
+        }
+        func result(_ r: JSON, cacheable: Bool = false) -> JSON {
+            guard requested != nil else { return r }
+            var out = r
+            out["resultType"] = "complete"
+            out["_meta"] = ["io.modelcontextprotocol/serverInfo": info]
+            if cacheable { out["ttlMs"] = 3_600_000; out["cacheScope"] = "public" }
+            return out
+        }
+        switch method {
+        case "initialize":
+            let v = params["protocolVersion"] as? String ?? ""
+            return ["protocolVersion": Self.legacy.contains(v) ? v : Self.legacy[0], "capabilities": ["tools": JSON()],
+                    "serverInfo": info, "instructions": Self.instructions]
+        case "server/discover":
+            return result(["supportedVersions": [Self.modern] + Self.legacy, "capabilities": ["tools": JSON()], "instructions": Self.instructions], cacheable: true)
+        case "ping": return [:]
+        case "tools/list": return result(["tools": Tools.list], cacheable: true)
+        case "tools/call":
+            guard let name = params["name"] as? String, Tools.names.contains(name) else {
+                throw RPCError(code: -32602, message: "Unknown tool: \(params["name"] as? String ?? "")")
+            }
+            do { return result(try Tools.call(name, params["arguments"] as? JSON ?? [:], allowLocalFiles: allowLocalFiles)) }
+            catch { return result(["content": [["type": "text", "text": error.localizedDescription]], "isError": true]) }
+        default: throw RPCError(code: -32601, message: "Method not found: \(method)")
+        }
+    }
+
+    static func encode(_ o: Any) -> Data { (try? JSONSerialization.data(withJSONObject: o, options: [.withoutEscapingSlashes, .sortedKeys])) ?? Data("{}".utf8) }
+
+    func runStdio() {
+        let lock = NSLock(), group = DispatchGroup()
+        while let line = readLine() {
+            guard !line.isEmpty else { continue }
+            let send: @Sendable (Data) -> Void = { d in lock.withLock { FileHandle.standardOutput.write(d + [0x0A]) } }
+            guard let data = line.data(using: .utf8), (try? JSONSerialization.jsonObject(with: data)) is JSON else {
+                send(Self.encode(["jsonrpc": "2.0", "id": NSNull(), "error": ["code": -32700, "message": "Parse error"]])); continue
+            }
+            // In parallel, so a status or cancel request gets through while a print call is waiting.
+            DispatchQueue.global().async(group: group) {
+                guard let m = try? JSONSerialization.jsonObject(with: data) as? JSON, let r = handle(m) else { return }
+                send(Self.encode(r))
+            }
+        }
+        group.wait()
+    }
+}
+
+enum Tools {
+    static let names = Set(list.compactMap { $0["name"] as? String })
+
+    private static func prop(_ type: String, _ d: String, _ extra: JSON = [:]) -> JSON { extra.merging(["type": type, "description": d]) { a, _ in a } }
+    private static func object(_ p: JSON, required: [String] = []) -> JSON {
+        var o: JSON = ["type": "object", "properties": p, "additionalProperties": false]
+        if !required.isEmpty { o["required"] = required }
+        return o
+    }
+
+    private static let element: JSON = [
+        "type": "object", "required": ["type"], "additionalProperties": false,
+        "properties": [
+            "type": prop("string", "row and stack hold child elements: side by side, or on top of each other.", ["enum": Element.Kind.allCases.map(\.rawValue)]),
+            "text": prop("string", "For text. \\n starts a new line; emoji work."),
+            "font": prop("string", "Name of a font installed on the Mac. Default Helvetica Neue."),
+            "bold": prop("boolean", "Bold text"), "italic": prop("boolean", "Italic text"), "underline": prop("boolean", "Underlined text"),
+            "size_mm": prop("number", "Text line height in mm. Leave out to fill the tape height."),
+            "align": prop("string", "Alignment of text lines or stacked children.", ["enum": ["left", "center", "right"]]),
+            "inverted": prop("boolean", "White on black, for text and images"),
+            "rotate": prop("integer", "Clockwise degrees. 90 or 270 only for text and images.", ["enum": [0, 90, 180, 270]]),
+            "data": prop("string", "Content of a qr or barcode."),
+            "symbology": prop("string", "Barcode type, default code128.", ["enum": Barcode.Symbology.allCases.map(\.rawValue)]),
+            "correction": prop("string", "QR error correction, default M.", ["enum": ["L", "M", "Q", "H"]]),
+            "show_text": prop("boolean", "Print the value under a barcode. Default true."),
+            "module_dots": prop("integer", "Width of the narrowest bar in dots of 0.14 mm. Default 2.", ["minimum": 1, "maximum": 8]),
+            "path": prop("string", "Absolute path of an image file on the Mac."),
+            "image_base64": prop("string", "Image data, instead of path."),
+            "dither": prop("boolean", "Show greys as dots. Use for photos, not for logos."),
+            "mm": prop("number", "Length of a space element."),
+            "weight": prop("number", "Share of the height inside a stack. Default 1."),
+            "elements": ["type": "array", "items": ["type": "object"], "description": "Children of a row or stack, in this same format."] as JSON,
+        ] as JSON,
+    ]
+
+    private static let label: JSON = [
+        "type": "object", "required": ["elements"], "additionalProperties": false,
+        "properties": [
+            "elements": ["type": "array", "minItems": 1, "items": element, "description": "Parts of the label, laid out left to right."] as JSON,
+            "length_mm": prop("number", "Exact length; text shrinks to fit. Leave out for as long as needed.", ["minimum": 10, "maximum": 1000]),
+            "min_length_mm": prop("number", "Shortest length."),
+            "margin_mm": prop("number", "Blank tape at each end. Default 2."),
+            "gap_mm": prop("number", "Space between elements. Default 2."),
+            "align": prop("string", "Where content sits if there is spare length.", ["enum": ["left", "center", "right"]]),
+            "border": prop("string", "Frame around the label.", ["enum": LabelSpec.Border.allCases.map(\.rawValue)]),
+            "inverted": prop("boolean", "White on black"),
+            "mirror": prop("boolean", "Mirror image, for transfer tape or the inside of a window."),
+            "rotate180": prop("boolean", "Upside down"),
+            "flag_wrap_mm": prop("number", "Cable flag: prints the content twice with this much blank tape between to go round the cable."),
+            "copies": prop("integer", "Copies of this label. Default 1.", ["minimum": 1, "maximum": PrintJob.maxLabels]),
+        ] as JSON,
+    ]
+
+    private static let request: JSON = [
+        "texts": ["type": "array", "items": ["type": "string"], "description": "Simplest form: one text label per entry."] as JSON,
+        "labels": ["type": "array", "items": label, "description": "Fully designed labels, each different if needed."] as JSON,
+        "template": prop("string", "Name of a saved template to fill in."),
+        "design": label.merging(["description": "A design whose text or data contains {{field}} placeholders, filled from rows, csv or sequence."]) { a, _ in a },
+        "rows": ["type": "array", "items": ["type": "object", "additionalProperties": ["type": "string"]], "description": "One label per row: field name to value. A blank value drops that part of the label."] as JSON,
+        "csv": prop("string", "Rows as CSV text with a header line."),
+        "sequence": object(["start": prop("string", "First number. Leading zeros set the width, e.g. 001."), "count": prop("integer", "How many"), "step": prop("integer", "Default 1")], required: ["start", "count"])
+            .merging(["description": "Numbered labels through the {{n}} field."]) { a, _ in a },
+        "copies": prop("integer", "Copies of the whole set. Default 1."),
+        "tape_mm": prop("integer", "Tape width to design for. Printing is refused if other tape is loaded. Default: whatever is loaded.", ["enum": Tape.widths]),
+    ]
+
+    private static func tool(_ name: String, _ title: String, _ d: String, _ schema: JSON, readOnly: Bool, destructive: Bool = false) -> JSON {
+        ["name": name, "title": title, "description": d, "inputSchema": schema,
+         "annotations": ["title": title, "readOnlyHint": readOnly, "destructiveHint": destructive, "idempotentHint": readOnly, "openWorldHint": false]]
+    }
+
+    static let list: [JSON] = [
+        tool("printer_status", "Printer status", "Checks the printer: ready or busy, errors such as an open cover or empty tape, and the width of the loaded tape.", object([:]), readOnly: true),
+        tool("preview_labels", "Preview labels", "Shows exactly what would be printed, as a picture, with the length of each label. Uses no tape.", object(request), readOnly: true),
+        tool("print_labels", "Print labels", "Prints one or many labels as a single job. Uses tape. Returns when printing finishes, or after wait_seconds with the job still running.",
+             object(request.merging([
+                "cut": prop("string", "each: cut after every label (default). end: one strip, cut once. none: no cut.", ["enum": CutMode.allCases.map(\.rawValue)]),
+                "density": prop("integer", "Darkness from -5 to 5. Default 0.", ["minimum": -5, "maximum": 5]),
+                "wait_seconds": prop("number", "How long to wait for the job. Default 50.", ["minimum": 0, "maximum": 600]),
+             ]) { a, _ in a }), readOnly: false),
+        tool("print_job", "Print job progress", "Progress of a job from print_labels. Without job_id, lists recent jobs.",
+             object(["job_id": prop("integer", "Job number"), "wait_seconds": prop("number", "Wait up to this long for it to finish. Default 0.")]), readOnly: true),
+        tool("cancel_print", "Stop a print job", "Stops a job. A label that was already sent still comes out.", object(["job_id": prop("integer", "Job number")], required: ["job_id"]), readOnly: false),
+        tool("feed_tape", "Feed tape", "Feeds a short piece of blank tape, and cuts it unless cut is false. Uses tape.", object(["cut": prop("boolean", "Default true")]), readOnly: false),
+        tool("list_templates", "List templates", "Saved label designs, with the fields each one needs.", object([:]), readOnly: true),
+        tool("save_template", "Save template", "Saves a design for reuse. Put {{field}} where values change. Replaces a template with the same name.",
+             object(["name": prop("string", "Template name"), "design": label], required: ["name", "design"]), readOnly: false, destructive: true),
+        tool("delete_template", "Delete template", "Moves a saved template to the Trash.", object(["name": prop("string", "Template name")], required: ["name"]), readOnly: false, destructive: true),
+    ]
+
+    private static func decode<T: Decodable>(_ t: T.Type, _ args: JSON) throws -> T { try LabelJSON.decode(t, from: MCPServer.encode(args)) }
+    private static func content(_ text: String, png: Data? = nil) -> JSON {
+        var c: [JSON] = [["type": "text", "text": text]]
+        if let png { c.append(["type": "image", "data": png.base64EncodedString(), "mimeType": "image/png"]) }
+        return ["content": c]
+    }
+
+    static func call(_ name: String, _ args: JSON, allowLocalFiles: Bool) throws -> JSON {
+        func job() throws -> PrintJob {
+            let j = try decode(JobRequest.self, args).resolve()
+            if !allowLocalFiles && JobRequest.readsFiles(j) { throw LabelError("Image paths aren't allowed over HTTP. Send image_base64 instead.") }
+            return j
+        }
+        let wait = (args["wait_seconds"] as? NSNumber)?.doubleValue
+        switch name {
+        case "printer_status":
+            let r = try ServiceClient.send(ServiceRequest(.status))
+            return content(describe(r))
+        case "preview_labels":
+            let j = try job()
+            let (rendered, note) = try renderAll(j)
+            var lines = rendered.prefix(100).enumerated().map { i, l in
+                "\(i + 1). \(Int(l.lengthMm.rounded())) mm" + ((j.labels[i].copies ?? 1) > 1 ? " ×\(j.labels[i].copies!)" : "") + l.warnings.map { " Warning: \($0)" }.joined()
+            }
+            lines.insert("\(try j.expanded().count) label(s) on \(rendered[0].tapeMm) mm tape\(note).", at: 0)
+            let shown = Array(rendered.prefix(12))
+            if rendered.count > shown.count { lines.append("The picture shows the first \(shown.count).") }
+            return content(lines.joined(separator: "\n"), png: PreviewSheet.png(shown))
+        case "print_labels":
+            var r = ServiceRequest(.print); r.job = try job(); r.waitSeconds = wait ?? 50
+            let j = try ServiceClient.send(r).job
+            if j?.state == .failed { throw LabelError(j?.message ?? "Printing failed.") }
+            return content(describe(j!))
+        case "print_job":
+            var r = ServiceRequest(args["job_id"] == nil ? .jobs : .job)
+            r.id = args["job_id"] as? Int; r.waitSeconds = wait
+            let reply = try ServiceClient.send(r)
+            let jobs = reply.job.map { [$0] } ?? reply.jobs ?? []
+            return content(jobs.isEmpty ? "No jobs since the app started." : jobs.map(describe).joined(separator: "\n"))
+        case "cancel_print":
+            var r = ServiceRequest(.cancel); r.id = args["job_id"] as? Int
+            let j = try ServiceClient.send(r).job!
+            return content(j.state == .printing ? "Stopping job \(j.id) after the current label." : describe(j))
+        case "feed_tape":
+            var r = ServiceRequest(.feed); r.cut = args["cut"] as? Bool ?? true
+            return content("Done. " + describe(try ServiceClient.send(r)))
+        case "list_templates":
+            let store = TemplateStore(), names = store.names()
+            return content(names.isEmpty ? "No templates saved yet." : names.map { n in
+                guard let t = try? store.load(n) else { return "\(n): can't be read" }
+                return "\(n): " + (t.fields.isEmpty ? "no fields" : "fields " + t.fields.joined(separator: ", "))
+            }.joined(separator: "\n"))
+        case "save_template":
+            guard let d = args["design"] as? JSON, let n = args["name"] as? String else { throw LabelError("name and design are required.") }
+            let spec = try decode(LabelSpec.self, d)
+            // Renders with the field names as sample values, so a broken design isn't saved.
+            let sample = try Renderer.render(spec.filled(with: Dictionary(uniqueKeysWithValues: spec.fields.map { ($0, "1") })), tapeMm: 24)
+            _ = sample
+            try TemplateStore().save(spec, as: n)
+            return content("Saved \"\(n)\". Fields: \(spec.fields.isEmpty ? "none" : spec.fields.joined(separator: ", ")).")
+        case "delete_template":
+            let n = args["name"] as? String ?? ""
+            try TemplateStore().delete(n)
+            return content("Moved \"\(n)\" to the Trash.")
+        default: throw LabelError("Unknown tool.")
+        }
+    }
+
+    /// Previews for the requested tape, else the loaded tape, else 12 mm if the printer can't be asked.
+    static func renderAll(_ job: PrintJob) throws -> ([RenderedLabel], String) {
+        var tape = job.tapeMm, note = ""
+        if tape == nil {
+            tape = try? ServiceClient.send(ServiceRequest(.status)).status?.tapeMm
+            if tape == nil { tape = 12; note = " (assumed: the printer couldn't be asked)" }
+        }
+        return (try job.labels.map { try Renderer.render($0, tapeMm: tape!) }, note)
+    }
+
+    static func describe(_ r: ServiceReply) -> String {
+        guard let s = r.status else { return "No status." }
+        return "\(r.printer ?? "Printer"): \(s.error.map { "error, \($0)" } ?? s.state). Tape: \(s.tapeMm.map { "\($0) mm" } ?? "none recognised")."
+    }
+    static func describe(_ j: JobRecord) -> String {
+        let what: String
+        switch j.state {
+        case .queued: what = "waiting"
+        case .printing: what = "printing, \(j.sent) of \(j.total) sent"
+        case .done: what = "printed \(j.total) label(s)" + (j.tapeMm.map { " on \($0) mm tape" } ?? "")
+        case .failed: what = "failed. \(j.message ?? "")"
+        case .cancelled: what = "stopped after \(j.sent) of \(j.total)"
+        }
+        return "Job \(j.id): \(what)"
+    }
+}

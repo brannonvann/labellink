@@ -1,0 +1,153 @@
+import CoreGraphics
+import Foundation
+import Vision
+import XCTest
+@testable import LabelCore
+
+final class ProtocolTests: XCTestCase {
+    func testKnownFrames() {
+        XCTAssertEqual(LWProtocol.requestStatus, [0x1B, 0x7B, 5, 0x51, 0, 0, 0x51, 0x7D])
+        XCTAssertEqual(LWProtocol.endJob, [0x1B, 0x7B, 3, 0x40, 0x40, 0x7D])
+        XCTAssertEqual(LWProtocol.feed(cut: true), [0x1B, 0x7B, 4, 0x2B, 1, 0x2C, 0x7D])
+        XCTAssertEqual(LWProtocol.frame("D", [5]), [0x1B, 0x7B, 4, 0x44, 5, 0x49, 0x7D])
+        XCTAssertEqual(LWProtocol.frame("{", [0, 0, 0x53, 0x54]), [0x1B, 0x7B, 7, 0x7B, 0, 0, 0x53, 0x54, 0x22, 0x7D])
+    }
+
+    func testPageSendsRightEdgeFirst() {
+        var b = Bitmap(width: 3, height: 9)
+        b[2, 0] = true; b[0, 8] = true
+        let p = LWProtocol.page(b)
+        let head: [UInt8] = [0x1B, 0x2E, 0, 0, 0, 1, 9, 0]
+        XCTAssertEqual(p, LWProtocol.frame("L", [3, 0, 0, 0]) + LWProtocol.frame("T", [0, 0])
+            + head + [0x80, 0] + head + [0, 0] + head + [0, 0x80] + [0x0C])
+    }
+
+    func testStatusFromRealPrinter() throws {
+        // Captured from an LW-600P over Bluetooth, idle with a 12 mm cartridge.
+        let raw = Array("@BDC ST\r\nST:00;ER:00;WR:00;RV:00;TW:03;TR:00;CT:00;OP:00;EI:00;".utf8) + [0xFF]
+        XCTAssertEqual(raw.count, 64)
+        let s = try XCTUnwrap(PrinterStatus.parseLast(in: raw))
+        XCTAssertEqual(s.tapeMm, 12); XCTAssertTrue(s.isReady); XCTAssertNil(s.error)
+        XCTAssertNil(PrinterStatus.parseLast(in: Array(raw.dropLast())))
+        let open = Array("@BDC ST\r\nST:02;ER:21;TW:00;".utf8) + [0xFF]
+        let both = try XCTUnwrap(PrinterStatus.parseLast(in: raw + open))
+        XCTAssertEqual(both.error, "cover open"); XCTAssertFalse(both.isReady); XCTAssertTrue(both.isBusy)
+    }
+}
+
+final class RenderTests: XCTestCase {
+    func render(_ e: [Element], tape: Int = 12, _ change: (inout LabelSpec) -> Void = { _ in }) throws -> RenderedLabel {
+        var s = LabelSpec(e); change(&s); return try Renderer.render(s, tapeMm: tape)
+    }
+
+    /// Reads codes back the way a phone would, from the preview picture.
+    func decode(_ l: RenderedLabel) throws -> [String] {
+        let img = try XCTUnwrap(l.previewImage(scale: 4)), pad = 80
+        let ctx = CGContext(data: nil, width: img.width + 2 * pad, height: img.height + 2 * pad, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)!
+        ctx.setFillColor(gray: 1, alpha: 1); ctx.fill(CGRect(x: 0, y: 0, width: ctx.width, height: ctx.height))
+        ctx.draw(img, in: CGRect(x: pad, y: pad, width: img.width, height: img.height))
+        let r = VNDetectBarcodesRequest()
+        try VNImageRequestHandler(cgImage: ctx.makeImage()!).perform([r])
+        return (r.results ?? []).compactMap(\.payloadStringValue)
+    }
+
+    func testTextFillsEveryTape() throws {
+        for (mm, dots) in [(6, 36), (9, 54), (12, 72), (18, 108), (24, 128)] {
+            let l = try render([.text("Hg")], tape: mm)
+            XCTAssertEqual(l.bitmap.height, dots); XCTAssertFalse(l.bitmap.isBlank)
+        }
+        XCTAssertThrowsError(try render([.text("x")], tape: 36))
+    }
+
+    func testFixedLengthShrinksText() throws {
+        let l = try render([.text("A fairly long label text")]) { $0.lengthMm = 40 }
+        XCTAssertEqual(l.lengthMm, 40, accuracy: 0.2)
+        XCTAssertThrowsError(try render([.qr("x"), .qr("y")]) { $0.lengthMm = 12 })
+    }
+
+    func testQuarterTurns() {
+        var b = Bitmap(width: 3, height: 2); b[0, 0] = true
+        XCTAssertTrue(b.rotated(quarterTurns: 1)[1, 0])
+        XCTAssertTrue(b.rotated(quarterTurns: 2)[2, 1])
+        XCTAssertTrue(b.rotated(quarterTurns: 3)[0, 2])
+        XCTAssertEqual(b.rotated(quarterTurns: 1).rotated(quarterTurns: 3), b)
+    }
+
+    func testQRScans() throws {
+        XCTAssertEqual(try decode(render([.qr("https://example.com/box/42")], tape: 24)), ["https://example.com/box/42"])
+        XCTAssertEqual(try decode(render([.qr("BOX-42"), .text("Box 42")], tape: 12)), ["BOX-42"])
+    }
+
+    func testBarcodesScan() throws {
+        let cases: [(Barcode.Symbology, String, String)] = [
+            (.code128, "ASSET-0042", "ASSET-0042"), (.code39, "ABC-123", "ABC-123"), (.ean13, "4006381333931", "4006381333931"),
+            (.ean8, "9638507", "96385074"), (.upca, "03600029145", "0036000291452"), (.itf, "12345678", "12345678"),
+        ]
+        for (kind, data, expected) in cases {
+            XCTAssertEqual(try decode(render([.barcode(data, kind)], tape: 24)), [expected], "\(kind)")
+        }
+        XCTAssertThrowsError(try render([.barcode("4006381333932", .ean13)]))
+    }
+
+    func testFlagRepeatsContentUnmirrored() throws {
+        let one = try render([.text("eth0")]) { $0.marginMm = 0; $0.minLengthMm = 10 }
+        let flag = try render([.text("eth0")]) { $0.marginMm = 0; $0.flagWrapMm = 20 }
+        let w = one.bitmap.width, wrap = Tape.dots(fromMm: 20)
+        XCTAssertEqual(flag.bitmap.width, 2 * w + wrap)
+        for x in 0..<w { for y in 0..<72 where flag.bitmap[x, y] != flag.bitmap[x + w + wrap, y] { return XCTFail("copies differ") } }
+    }
+
+    func testBordersStacksImagesAndSideways() throws {
+        for b in LabelSpec.Border.allCases { XCTAssertFalse(try render([.text("Hi")]) { $0.border = b }.bitmap.isBlank) }
+        var stack = Element(type: .stack); stack.elements = [.text("Top"), .text("Bottom")]
+        var side = Element.text("SIDE"); side.rotate = 90
+        var img = Element(type: .image)
+        img.imageBase64 = Bitmap.png(try render([.text("logo")]).previewImage()!)!.base64EncodedString()
+        XCTAssertFalse(try render([stack, side, img]).bitmap.isBlank)
+        XCTAssertThrowsError(try render([.text("  ")]))
+    }
+}
+
+final class BatchTests: XCTestCase {
+    func testCSV() throws {
+        let rows = try CSV.parse("name,note\r\n\"Bolt, M4\",\"say \"\"hi\"\"\"\r\n\r\nNut,\r\n")
+        XCTAssertEqual(rows, [["name": "Bolt, M4", "note": "say \"hi\""], ["name": "Nut", "note": ""]])
+        XCTAssertEqual(try CSV.parse("a\tb\n1\t2"), [["a": "1", "b": "2"]])
+        XCTAssertThrowsError(try CSV.parse("a,b"))
+    }
+
+    func testMergeSkipsBlankAndRejectsUnknown() throws {
+        let t = LabelSpec([.qr("{{code}}"), .text("{{ Name }}")])
+        XCTAssertEqual(t.fields, ["code", "Name"])
+        let out = try Batch.merge(t, rows: [["name": "A", "code": "1"], ["name": "B", "code": ""]])
+        XCTAssertEqual(out[0].elements.count, 2); XCTAssertEqual(out[1].elements, [.text("B")])
+        XCTAssertThrowsError(try Batch.merge(t, rows: [["name": "A"]]))
+    }
+
+    func testRequestShapes() throws {
+        var r = JobRequest(); r.design = LabelSpec([.text("Box {{n}}")]); r.sequence = .init(start: "009", count: 3)
+        XCTAssertEqual(try r.resolve().labels.map { $0.elements[0].text }, ["Box 009", "Box 010", "Box 011"])
+        r.copies = 100; XCTAssertThrowsError(try r.resolve())
+        var t = JobRequest(); t.texts = ["a", "b"]; t.copies = 2
+        XCTAssertEqual(try t.resolve().expanded().count, 4)
+        XCTAssertThrowsError(try JobRequest().resolve())
+        let json = #"{"labels":[{"elements":[{"type":"text","text":"Hi","size_mm":4}],"length_mm":30}],"cut":"end"}"#
+        let j = try LabelJSON.decode(JobRequest.self, from: Data(json.utf8)).resolve()
+        XCTAssertEqual(j.labels[0].elements[0].sizeMm, 4); XCTAssertEqual(j.labels[0].lengthMm, 30); XCTAssertEqual(j.cut, .end)
+    }
+
+    func testImageBase64KeyRoundTrips() throws {
+        let j = try LabelJSON.decode(Element.self, from: Data(#"{"type":"image","image_base64":"abc"}"#.utf8))
+        XCTAssertEqual(j.imageBase64, "abc")
+        XCTAssertEqual(try LabelJSON.decode(Element.self, from: LabelJSON.encoder().encode(j)), j)
+    }
+
+    func testTemplateNames() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let s = TemplateStore(directory: dir)
+        try s.save(LabelSpec([.text("{{x}}")]), as: "Bins")
+        XCTAssertEqual(s.names(), ["Bins"]); XCTAssertEqual(try s.load("Bins").fields, ["x"])
+        for bad in ["../x", "", ".hidden", "a/b"] { XCTAssertThrowsError(try s.save(LabelSpec([]), as: bad)) }
+    }
+}

@@ -1,0 +1,94 @@
+import AppKit
+import LabelCore
+import SwiftUI
+
+/// Runs as a menu bar item. The window opens on demand, so background print jobs from an
+/// AI client don't steal the screen.
+@main @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private var window: NSWindow?
+    private var item: NSStatusItem?
+    private var server: ServiceServer?
+
+    static func main() {
+        let app = NSApplication.shared, delegate = AppDelegate()
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        withExtendedLifetime(delegate) { app.run() }
+    }
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        let background = CommandLine.arguments.contains("--background")
+        let s = ServiceServer { await PrintService.shared.handle($0) }
+        do {
+            guard try s.start() else {
+                // Another copy is already running: hand over to it.
+                if !background { _ = try? ServiceClient.send(ServiceRequest(.show)) }
+                return NSApp.terminate(nil)
+            }
+            server = s
+        } catch { NSAlert(error: error).runModal() }
+
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.image = NSImage(systemSymbolName: "tag", accessibilityDescription: "labellink")
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Open labellink", action: #selector(showWindow), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        item.menu = menu
+        self.item = item
+        NSApp.mainMenu = mainMenu()
+        NotificationCenter.default.addObserver(self, selector: #selector(showWindow), name: .showWindow, object: nil)
+        if !background { showWindow() }
+        if let path = ProcessInfo.processInfo.environment["LABELLINK_SCREENSHOT"], ProcessInfo.processInfo.environment["LABELLINK_SIMULATE"] == "1" { takeScreenshot(path) }
+    }
+
+    /// Pictures of the window for the docs, with sample labels. Only works with the simulated printer.
+    private func takeScreenshot(_ path: String) {
+        let doc = Document()
+        doc.design = LabelSpec([.qr("{{code}}"), .text("{{text}}")])
+        doc.design.border = .rounded
+        doc.rows = [("Cables\nUSB-C", "BIN-01"), ("M4 bolts", "BIN-02"), ("Batteries 🔋", "BIN-03")].map { LabelRow(values: ["text": $0, "code": $1]) }
+        window?.contentView = NSHostingView(rootView: MainView(service: .shared, doc: doc))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            guard let v = self.window?.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { return }
+            v.cacheDisplay(in: v.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+            NSApp.terminate(nil)
+        }
+    }
+
+    func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { showWindow(); return false }
+
+    @objc func showWindow() {
+        if window == nil {
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 660),
+                             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+            w.title = "labellink"
+            w.isReleasedWhenClosed = false
+            w.delegate = self
+            w.contentMinSize = NSSize(width: 860, height: 480)
+            w.contentView = NSHostingView(rootView: MainView(service: .shared))
+            w.center()
+            w.setFrameAutosaveName("main")
+            window = w
+        }
+        NSApp.setActivationPolicy(.regular)
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func windowWillClose(_ n: Notification) { NSApp.setActivationPolicy(.accessory) }
+
+    private func mainMenu() -> NSMenu {
+        let bar = NSMenu()
+        func add(_ title: String, _ items: [(String, String, String)]) {
+            let m = NSMenu(title: title), i = NSMenuItem()
+            for (t, a, k) in items { m.addItem(withTitle: t, action: Selector(a), keyEquivalent: k) }
+            i.submenu = m; bar.addItem(i)
+        }
+        add("labellink", [("Hide labellink", "hide:", "h"), ("Quit labellink", "terminate:", "q")])
+        add("Edit", [("Undo", "undo:", "z"), ("Redo", "redo:", "Z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")])
+        add("Window", [("Close", "performClose:", "w"), ("Minimise", "performMiniaturize:", "m")])
+        return bar
+    }
+}

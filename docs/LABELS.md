@@ -1,0 +1,65 @@
+# Describing labels in JSON
+
+Used by `labellink print --file job.json`, templates, and the MCP tools. All lengths are in millimetres.
+
+```json
+{
+  "design": {
+    "elements": [
+      { "type": "qr", "data": "https://example.com/{{code}}" },
+      { "type": "stack", "align": "left", "elements": [
+        { "type": "text", "text": "{{name}}", "bold": true, "weight": 2 },
+        { "type": "text", "text": "{{note}}" }
+      ] }
+    ],
+    "border": "rounded"
+  },
+  "rows": [
+    { "code": "42", "name": "M4 bolts", "note": "stainless, 20 mm" },
+    { "code": "43", "name": "M4 nuts", "note": "" }
+  ],
+  "cut": "each"
+}
+```
+
+## A job
+
+Give the labels in **one** of these ways:
+
+| Field | Meaning |
+| --- | --- |
+| `texts` | list of strings, one plain label each |
+| `labels` | list of labels (below) |
+| `template` or `design` | a saved template's name, or a label with `{{field}}` placeholders, filled from one of `rows` (list of objects), `csv` (text with a header line) or `sequence` (`{"start": "001", "count": 10, "step": 1}`, fills `{{n}}`) |
+
+A blank value leaves that part out of its label. A missing one stops the job before anything prints.
+
+Options: `copies` (of the whole set), `cut` (`each`, `end` or `none`), `density` (-5 to 5), `tape_mm` (refuse to print on any other tape). A job can hold 200 labels.
+
+## A label
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `elements` | | parts, laid out left to right |
+| `length_mm` | as needed | exact length; text shrinks to fit |
+| `min_length_mm` | 10 | shortest length |
+| `margin_mm`, `gap_mm` | 2, 2 | blank ends, and space between parts |
+| `align` | `center` | `left`, `center` or `right`, when there's room to spare |
+| `border` | `none` | `line`, `thick`, `rounded`, `double` |
+| `inverted`, `mirror`, `rotate180` | false | white on black, mirror image, upside down |
+| `flag_wrap_mm` | | cable flag: content, this much blank, content again |
+| `copies` | 1 | copies of this label |
+
+## Elements
+
+| `type` | Fields |
+| --- | --- |
+| `text` | `text` (`\n` for a new line), `font`, `bold`, `italic`, `underline`, `size_mm` (line height; fills the tape without it), `align`, `inverted`, `rotate` |
+| `qr` | `data`, `correction` (`L`, `M`, `Q`, `H`) |
+| `barcode` | `data`, `symbology` (`code128`, `code39`, `ean13`, `ean8`, `upca`, `itf`, `pdf417`, `aztec`), `show_text`, `module_dots` (narrowest bar, default 2) |
+| `image` | `path` or `image_base64`, `dither` (for photos), `inverted`, `rotate` |
+| `space` | `mm` |
+| `line` | a vertical line |
+| `row`, `stack` | `elements` side by side, or on top of each other; `align` in a stack |
+
+Inside a `stack`, `weight` sets an element's share of the height.
