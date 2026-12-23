@@ -23,10 +23,10 @@ git clone https://github.com/brannonvann/labellink && cd labellink
 ```
 
 1. Turn the printer on, with its Bluetooth on.
-2. Open **labellink** from `~/Applications`. The first time, click **Allow** when macOS asks about Bluetooth.
+2. Open **labellink** from Applications. The first time, click **Allow** when macOS asks about Bluetooth.
 3. Type a label and press **Print**.
 
-You don't need to pair the printer first. The tape width is read from the cartridge. The app sits in the menu bar when its window is closed.
+You don't need to pair the printer first. The tape width is read from the cartridge. The app also has a menu bar icon, and prints from the command line or AI don't open its window.
 
 ## Less wasted tape
 
@@ -48,7 +48,7 @@ Three buttons at the bottom of the window choose what happens to the tape:
 The tool is inside the app. An alias makes it handy:
 
 ```sh
-alias labellink=~/Applications/labellink.app/Contents/Helpers/labellink
+alias labellink=/Applications/labellink.app/Contents/Helpers/labellink
 ```
 
 ```sh
@@ -67,11 +67,11 @@ labellink preview "Kitchen" -o kitchen.png               # look first, uses no t
 
 Open the app once first, so macOS can ask about Bluetooth. After that the MCP server starts the app by itself.
 
-- **Claude Code:** `claude mcp add labellink -- ~/Applications/labellink.app/Contents/Helpers/labellink mcp`
-- **Claude Desktop:** in Settings → Developer → Edit config, add this with your own user name:
+- **Claude Code:** `claude mcp add labellink -- /Applications/labellink.app/Contents/Helpers/labellink mcp`
+- **Claude Desktop:** in Settings → Developer → Edit config, add this:
 
   ```json
-  { "mcpServers": { "labellink": { "command": "/Users/YOU/Applications/labellink.app/Contents/Helpers/labellink", "args": ["mcp"] } } }
+  { "mcpServers": { "labellink": { "command": "/Applications/labellink.app/Contents/Helpers/labellink", "args": ["mcp"] } } }
   ```
 
 - **Other clients that run local MCP servers:** the same command, with `mcp` as its argument.

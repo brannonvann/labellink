@@ -7,7 +7,8 @@ cd "$(dirname "$0")"
 swift build -c release
 BIN=$(swift build -c release --show-bin-path)
 APP=dist/labellink.app/Contents
-mkdir -p "$APP/MacOS" "$APP/Helpers"
+mkdir -p "$APP/MacOS" "$APP/Helpers" "$APP/Resources"
+cp packaging/AppIcon.icns "$APP/Resources/"
 cp packaging/Info.plist "$APP/Info.plist"
 cp "$BIN/LabelLinkApp" "$APP/MacOS/labellink"
 cp "$BIN/labellink-cli" "$APP/Helpers/labellink"

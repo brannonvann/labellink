@@ -2,8 +2,8 @@ import AppKit
 import LabelCore
 import SwiftUI
 
-/// Runs as a menu bar item. The window opens on demand, so background print jobs from an
-/// AI client don't steal the screen.
+/// A normal app with a Dock icon and a window. Started by the command line tool or an AI client, it
+/// stays in the menu bar until someone opens it, so background prints don't steal the screen.
 @main @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow?
     private var item: NSStatusItem?
@@ -12,7 +12,7 @@ import SwiftUI
     static func main() {
         let app = NSApplication.shared, delegate = AppDelegate()
         app.delegate = delegate
-        app.setActivationPolicy(.accessory)
+        app.setActivationPolicy(CommandLine.arguments.contains("--background") ? .accessory : .regular)
         withExtendedLifetime(delegate) { app.run() }
     }
 
@@ -89,8 +89,6 @@ import SwiftUI
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
-
-    func windowWillClose(_ n: Notification) { NSApp.setActivationPolicy(.accessory) }
 
     private func mainMenu() -> NSMenu {
         let bar = NSMenu()
