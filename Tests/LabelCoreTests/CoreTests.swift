@@ -204,7 +204,15 @@ final class StarterTests: XCTestCase {
         XCTAssertEqual(Batch.range(in: "Bin 1-20")?.count, 20)
         XCTAssertEqual(Batch.range(in: "Bin 08 to 10"), ["Bin 08", "Bin 09", "Bin 10"])
         XCTAssertEqual(Batch.range(in: "A1–3"), ["A1", "A2", "A3"])
-        for t in ["Kitchen", "555-1234", "12-23-2026", "Bin 20-1", "Size 5", "1.5-2"] { XCTAssertNil(Batch.range(in: t), t) }
+        XCTAssertEqual(Batch.range(in: "110-115")?.last, "115")
+        XCTAssertEqual(Batch.range(in: "001-020")?.first, "001")
+        XCTAssertEqual(Batch.range(in: "A1-C4")?.count, 12); XCTAssertEqual(Batch.range(in: "Rack A1-B2"), ["Rack A1", "Rack A2", "Rack B1", "Rack B2"])
+        XCTAssertEqual(Batch.range(in: "Shelf A-C"), ["Shelf A", "Shelf B", "Shelf C"])
+        XCTAssertEqual(Batch.range(in: "Mon-Fri"), ["Mon", "Tue", "Wed", "Thu", "Fri"]); XCTAssertEqual(Batch.range(in: "january to december")?.count, 12)
+        XCTAssertEqual(Batch.range(in: "Salt\nPepper\n\nThyme\nDill"), ["Salt", "Pepper", "Thyme", "Dill"])
+        XCTAssertEqual(Batch.next(after: ["110", "111", "112"]), ["113", "114", "115"]); XCTAssertEqual(Batch.next(after: ["Box 08", "Box 09"]), ["Box 10", "Box 11"])
+        XCTAssertNil(Batch.next(after: ["A", "B"])); XCTAssertNil(Batch.next(after: ["1", "3"])); XCTAssertNil(Batch.next(after: ["7"]))
+        for t in ["Kitchen", "T-shirt", "Salt-Pepper", "C4-A1", "A1", "X-ray", "One\nTwo", "Wi-Fi", "555-1234", "12-23-2026", "Bin 20-1", "Size 5", "1.5-2"] { XCTAssertNil(Batch.range(in: t), t) }
     }
 
     func testRecentsKeepNewestAndSkipWiFi() throws {
@@ -230,6 +238,46 @@ final class StarterTests: XCTestCase {
                 }
             }
         }
+    }
+}
+
+final class ImportTests: XCTestCase {
+    func testTextIsAListOrATable() throws {
+        XCTAssertEqual(try Imported(text: "Salt\nPepper\n\nThyme"), .list(["Salt", "Pepper", "Thyme"]))
+        XCTAssertEqual(try Imported(text: "Salt, fine\nPepper"), .list(["Salt, fine", "Pepper"]))
+        guard case .table(let t) = try Imported(text: "Name\tShelf\nSalt\tA1\nThyme\tB2") else { return XCTFail("not a table") }
+        XCTAssertEqual(t.columns, ["Name", "Shelf"]); XCTAssertEqual(t.rows[1], ["Name": "Thyme", "Shelf": "B2"])
+        XCTAssertThrowsError(try Imported(text: " \n"))
+    }
+
+    func testExcel() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        for (path, xml) in [
+            "xl/sharedStrings.xml": "<sst xmlns='x'><si><t>Item</t></si><si><r><t>Bo</t></r><r><t>lts</t></r></si><si><t>Best before</t></si></sst>",
+            "xl/styles.xml": "<styleSheet xmlns='x'><cellXfs><xf numFmtId='0'/><xf numFmtId='14'/></cellXfs></styleSheet>",
+            "xl/worksheets/sheet1.xml": "<worksheet xmlns='x'><sheetData><row><c r='A1' t='s'><v>0</v></c><c r='C1' t='s'><v>2</v></c></row><row><c r='A2' t='s'><v>1</v></c><c r='B2'><v>42</v></c><c r='C2' s='1'><v>46379</v></c></row></sheetData></worksheet>",
+        ] {
+            let u = dir.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(xml.utf8).write(to: u)
+        }
+        let p = Process(); p.currentDirectoryURL = dir; p.executableURL = URL(fileURLWithPath: "/usr/bin/zip"); p.arguments = ["-qr", "t.xlsx", "xl"]
+        try p.run(); p.waitUntilExit()
+        guard case .table(let t) = try Imported(file: dir.appendingPathComponent("t.xlsx")) else { return XCTFail("not a table") }
+        XCTAssertEqual(t.columns, ["Item", "Column 2", "Best before"])
+        XCTAssertEqual(t.rows[0]["Item"], "Bolts"); XCTAssertEqual(t.rows[0]["Column 2"], "42")
+        XCTAssertTrue(t.rows[0]["Best before"]!.contains("2026"), t.rows[0]["Best before"]!)
+    }
+
+    func testPhotoOfAList() throws {
+        var s = LabelSpec([.text("- Cinnamon\n- Paprika\n- Oregano")]); s.marginMm = 5
+        let image = try Renderer.render(s, tapeMm: 24).previewImage(scale: 4)!
+        XCTAssertEqual(try TextReader.lines(in: image), ["Cinnamon", "Paprika", "Oregano"])
+    }
+
+    func testSymbolSuggestions() {
+        XCTAssertEqual(Symbols.suggestion(for: "Freezer meals"), "❄\u{FE0E}"); XCTAssertNil(Symbols.suggestion(for: "Taxes 2026"))
     }
 }
 

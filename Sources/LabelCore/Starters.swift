@@ -29,6 +29,7 @@ public struct Starter: Sendable, Identifiable {
             Starter(title: "Text", design: spec([.text("{{Text}}")]), sample: ["Text": "Kitchen"]),
             Starter(title: "Bin", design: spec([.qr("{{QR code}}"), .text("{{Text}}", bold: true)]) { $0.border = .rounded },
                     sample: ["Text": "Cables", "QR code": "BIN-01"]),
+            Starter(title: "Numbered", design: spec([.qr("{{Text}}"), .text("{{Text}}", bold: true)]), sample: ["Text": "Box 1-20"]),
             Starter(title: "Cable", design: spec([.text("{{Text}}")]) { $0.flagWrapMm = 20 }, sample: ["Text": "TV"]),
             Starter(title: "Folder", design: spec([.text("{{Text}}", bold: true)]) { $0.lengthMm = 80 }, sample: ["Text": "Taxes"]),
             Starter(title: "Wi-Fi", design: spec([wifi, stack("{{Network}}", "{{Password}}")]),
@@ -45,7 +46,7 @@ public enum Symbols {
     public static let all = "⚠⚡★♥✓✕☎✉✂☀❄♻⚙⌂➜←↑→↓☢☣⚕☕♫⚑☂✈⚓☠⚒♿⏻".map { "\($0)\u{FE0E}" }
 }
 
-/// What was printed lately, to bring back with one click.
+/// A design with its labels. Used for what was printed lately, to bring back with one click.
 public struct Recent: Codable, Hashable, Sendable {
     public struct Row: Codable, Hashable, Sendable {
         public var values: [String: String]
@@ -55,6 +56,7 @@ public struct Recent: Codable, Hashable, Sendable {
     public var design: LabelSpec
     public var rows: [Row]
     public init(design: LabelSpec, rows: [Row]) { self.design = design; self.rows = rows }
+    var isWiFi: Bool { design.elements.contains { $0.data?.hasPrefix("WIFI:") == true } }
 }
 
 public struct RecentStore: Sendable {
@@ -66,10 +68,13 @@ public struct RecentStore: Sendable {
 
     /// Newest first. Wi-Fi labels are skipped, so no password is written to disk.
     public func add(_ r: Recent) throws {
-        guard !r.design.elements.contains(where: { $0.data?.hasPrefix("WIFI:") == true }) else { return }
+        guard !r.isWiFi else { return }
         try save([r] + load().filter { $0 != r }.prefix(Self.limit - 1))
     }
     public func remove(_ r: Recent) throws { try save(load().filter { $0 != r }) }
+
+    /// The labels in the window, so closing the app loses nothing. Wi-Fi labels clear it instead.
+    public func saveDraft(_ r: Recent) throws { try save(r.isWiFi ? [] : [r]) }
 
     private func save(_ list: [Recent]) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

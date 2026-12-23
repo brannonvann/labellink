@@ -12,7 +12,11 @@ public struct RenderedLabel: Sendable {
     public var leadDots = 0
     /// Where each part sits, by its index in the label. A cable flag has every part twice.
     public var parts: [Part] = []
-    public struct Part: Hashable, Sendable { public var index: Int, x: Int, width: Int }
+    public struct Part: Hashable, Sendable {
+        public var index: Int, x: Int, width: Int
+        /// Font size in dots, for plain text parts.
+        public var textSize: Double?
+    }
     /// What goes to the printer.
     public var page: Bitmap { bitmap.droppingBlankEnd(atMost: leadDots, minimum: 1) }
     /// The new place in the row for a part dragged `by` dots, counting from the first part.
@@ -83,12 +87,13 @@ public enum Renderer {
         let wrap = Tape.dots(fromMm: spec.flagWrapMm ?? 0)
         var ctx = Context()
 
-        func build(_ shrink: Double) throws -> (bitmap: Bitmap, widths: [Int]) {
+        func build(_ shrink: Double) throws -> Measured {
             ctx.shrink = shrink; ctx.warnings = []
             return try measuredRow(spec.elements, height: innerHeight, gap: gap, &ctx)
         }
 
-        var (content, widths) = try build(1)
+        var measured = try build(1)
+        var content = measured.bitmap
         var sectionWidth = content.width + 2 * sideInset
         if let lengthMm = fixed {
             func available() -> Int { (Tape.dots(fromMm: lengthMm) - left - right - (sections - 1) * wrap) / sections }
@@ -98,7 +103,7 @@ public enum Renderer {
             let room = sectionWidth - 2 * sideInset
             if content.width > room {
                 // Shrink text (nothing else can shrink) to the largest size that fits.
-                var lo = 0.0, hi = 1.0, best: (bitmap: Bitmap, widths: [Int])?
+                var lo = 0.0, hi = 1.0, best: Measured?
                 for _ in 0..<12 {
                     let mid = (lo + hi) / 2
                     let b = try build(max(mid, 0.02))
@@ -107,7 +112,8 @@ public enum Renderer {
                 guard let best else {
                     throw LabelError("The content needs more than \(fmt(lengthMm)) mm. Make the label longer or remove something.")
                 }
-                (content, widths) = best
+                measured = best
+                content = best.bitmap
                 if lo < 0.35 { ctx.warnings.append("Text was shrunk to \(Int(lo * 100))% to fit \(fmt(lengthMm)) mm.") }
             }
         } else {
@@ -139,7 +145,7 @@ public enum Renderer {
         var parts: [RenderedLabel.Part] = []
         for i in 0..<sections {
             var x = start + i * (sectionWidth + wrap) + sideInset + dx
-            for (n, w) in widths.enumerated() { parts.append(.init(index: n, x: x, width: w)); x += w + gap }
+            for (n, (w, size)) in zip(measured.widths, measured.textSizes).enumerated() { parts.append(.init(index: n, x: x, width: w, textSize: size)); x += w + gap }
         }
         if (spec.rotate180 == true) != (spec.mirror == true) { for i in parts.indices { parts[i].x = total - parts[i].x - parts[i].width } }
         if spec.rotate180 == true { out = out.rotated(quarterTurns: 2) }
@@ -149,7 +155,8 @@ public enum Renderer {
 
     static func fmt(_ v: Double) -> String { v == v.rounded() ? String(Int(v)) : String(format: "%.1f", v) }
 
-    struct Context { var shrink = 1.0; var warnings: [String] = [] }
+    struct Context { var shrink = 1.0; var warnings: [String] = []; var textSize: Double? }
+    private typealias Measured = (bitmap: Bitmap, widths: [Int], textSizes: [Double?])
 
     // MARK: Layout
 
@@ -157,15 +164,21 @@ public enum Renderer {
         try measuredRow(elements, height: height, gap: gap, &ctx).bitmap
     }
 
-    private static func measuredRow(_ elements: [Element], height: Int, gap: Int, _ ctx: inout Context) throws -> (bitmap: Bitmap, widths: [Int]) {
-        let parts = try elements.map { try element($0, height: height, gap: gap, &ctx) }
+    private static func measuredRow(_ elements: [Element], height: Int, gap: Int, _ ctx: inout Context) throws -> Measured {
+        var sizes: [Double?] = []
+        let parts = try elements.map { e in
+            ctx.textSize = nil
+            let b = try element(e, height: height, gap: gap, &ctx)
+            sizes.append(e.type == .text && (e.rotate ?? 0) == 0 ? ctx.textSize : nil)
+            return b
+        }
         var out = Bitmap(width: parts.reduce(0) { $0 + $1.width } + gap * max(0, parts.count - 1), height: height)
         var x = 0
         for p in parts {
             out.draw(p, x: x, y: (height - p.height) / 2)
             x += p.width + gap
         }
-        return (out, parts.map(\.width))
+        return (out, parts.map(\.width), sizes)
     }
 
     private static func stack(_ e: Element, height: Int, gap: Int, _ ctx: inout Context) throws -> Bitmap {
@@ -222,7 +235,7 @@ public enum Renderer {
 
     // MARK: Text
 
-    private static func font(_ e: Element, size: CGFloat) throws -> CTFont {
+    public static func font(_ e: Element, size: CGFloat) throws -> CTFont {
         let name = e.font ?? defaultFont
         guard let base = NSFont(name: name, size: size)
                 ?? NSFontManager.shared.font(withFamily: name, traits: [], weight: 5, size: size) else {
@@ -297,6 +310,7 @@ public enum Renderer {
         }
         size *= ctx.shrink
         if Tape.mm(fromDots: Int(size)) < 1.4 { ctx.warnings.append("Some text is under 1.4 mm high and may not be readable.") }
+        ctx.textSize = Double(max(2, size))
         return try textBitmap(e, size: max(2, size))
     }
 

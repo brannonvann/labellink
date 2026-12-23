@@ -46,12 +46,59 @@ public enum Batch {
         }
     }
 
-    /// Labels meant by a range such as "Bin 1-20", or nil if the text isn't one.
+    /// Labels meant by a short form such as "Bin 1-20", "A1-C4", "Shelf A-F" or "Mon-Fri", or by a pasted list. Nil if it isn't one.
     public static func range(in text: String) -> [String]? {
-        guard let m = text.wholeMatch(of: rangePattern), let from = Int(m.2), let to = Int(m.3), to > from, to - from < PrintJob.maxLabels else { return nil }
-        return try? series(from: String(m.1 + m.2), count: to - from + 1)
+        let lines = text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        // Two or three lines are more likely one label.
+        if lines.count > 3 { return lines.count <= PrintJob.maxLabels ? lines : nil }
+        let dash = #" ?(?:-|–|\.\.\.?|…| to ) ?"#
+        func match(_ pattern: String) -> [String]? {
+            guard let m = try? Regex(pattern).wholeMatch(in: text) else { return nil }
+            return m.output.dropFirst().map { $0.substring.map(String.init) ?? "" }
+        }
+        if let m = match(#"((?:.*[^0-9.,:/-])?)([0-9]{1,9})"# + dash + "([0-9]{1,9})"), let from = Int(m[1]), let to = Int(m[2]) {
+            guard to > from, to - from < PrintJob.maxLabels else { return nil }
+            return try? series(from: m[0] + m[1], count: to - from + 1)
+        }
+        if let m = match(#"((?:.*[^A-Za-z0-9])?)([A-Z])([0-9]{1,3})"# + dash + "([A-Z])([0-9]{1,3})"), let from = Int(m[2]), let to = Int(m[4]) {
+            let letters = letters(m[1], m[3])
+            guard !letters.isEmpty, to >= from, letters.count * (to - from + 1) <= PrintJob.maxLabels, letters.count * (to - from + 1) > 1,
+                  let numbers = try? series(from: m[2], count: to - from + 1) else { return nil }
+            return letters.flatMap { l in numbers.map { m[0] + l + $0 } }
+        }
+        if let m = match(#"((?:.*[^A-Za-z])?)([A-Z])"# + dash + "([A-Z])") {
+            let l = letters(m[1], m[2])
+            return l.count > 1 ? l.map { m[0] + $0 } : nil
+        }
+        if let m = match(#"((?:.* )?)(\p{L}+)"# + dash + #"(\p{L}+)"#) {
+            for names in calendarNames {
+                let low = names.map { $0.lowercased() }
+                if let a = low.firstIndex(of: m[1].lowercased()), let b = low.firstIndex(of: m[2].lowercased()), b > a { return names[a...b].map { m[0] + $0 } }
+            }
+        }
+        return nil
     }
-    private static var rangePattern: Regex<(Substring, Substring, Substring, Substring)> { try! Regex(#"((?:.*[^0-9.,:/-])?)([0-9]{1,9}) ?(?:-|–|\.\.\.?|…| to ) ?([0-9]{1,9})"#) }
+
+    private static func letters(_ a: String, _ b: String) -> [String] {
+        guard let x = a.unicodeScalars.first?.value, let y = b.unicodeScalars.first?.value, y >= x else { return [] }
+        return (x...y).map { String(UnicodeScalar($0)!) }
+    }
+
+    /// Weekdays from Monday and months, short and long, in English and the Mac's language.
+    private static let calendarNames: [[String]] = [Locale(identifier: "en_US"), .current].flatMap { locale -> [[String]] in
+        var c = Calendar(identifier: .gregorian)
+        c.locale = locale
+        func fromMonday(_ d: [String]) -> [String] { Array(d[1...]) + [d[0]] }
+        return [fromMonday(c.shortWeekdaySymbols), fromMonday(c.weekdaySymbols), c.shortMonthSymbols, c.monthSymbols]
+    }
+
+    /// The set after this one: 116 to 121 after 110 to 115. Nil unless the labels count up by one.
+    public static func next(after labels: [String]) -> [String]? {
+        guard labels.count > 1, let first = labels.first, let last = labels.last,
+              (try? series(from: first, count: labels.count)) == labels,
+              let all = try? series(from: last, count: labels.count + 1) else { return nil }
+        return Array(all.dropFirst())
+    }
 
     /// Counts up from a text that ends in a number: "Box 09" gives Box 09, Box 10, Box 11.
     public static func series(from text: String, count: Int) throws -> [String] {

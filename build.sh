@@ -4,8 +4,10 @@
 # and macOS may then ask for Bluetooth access again after each rebuild.
 set -eu
 cd "$(dirname "$0")"
-swift build -c release
-BIN=$(swift build -c release --show-bin-path)
+# SWIFT_FLAGS adds options, such as the processors to build for.
+# shellcheck disable=SC2086
+swift build -c release ${SWIFT_FLAGS:-}
+BIN=$(swift build -c release ${SWIFT_FLAGS:-} --show-bin-path)
 APP=dist/labellink.app/Contents
 mkdir -p "$APP/MacOS" "$APP/Helpers" "$APP/Resources"
 cp packaging/AppIcon.icns "$APP/Resources/"

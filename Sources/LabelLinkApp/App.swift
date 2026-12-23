@@ -40,6 +40,7 @@ import SwiftUI
         NSApp.mainMenu = mainMenu()
         NSApp.servicesProvider = self
         NotificationCenter.default.addObserver(self, selector: #selector(showWindow), name: .showWindow, object: nil)
+        if ProcessInfo.processInfo.environment["LABELLINK_SCREENSHOT"] == nil { doc.loadDraft() }
         if !background { showWindow() }
         if let path = ProcessInfo.processInfo.environment["LABELLINK_SCREENSHOT"], ProcessInfo.processInfo.environment["LABELLINK_SIMULATE"] == "1" { takeScreenshot(path) }
     }
@@ -51,9 +52,17 @@ import SwiftUI
         func rows(_ texts: [String]) { doc.rows = texts.map { LabelRow(values: ["Text": $0]) } }
         switch state {
         case "first": break
-        case "typing": rows(["Bin 1-20", "https://example.com"]); doc.selected = nil
+        case "typing": rows(["Freezer 1-20"])
+        case "set": doc.open(Starter.all()[2]); doc.rows = (110...121).map { LabelRow(values: ["Text": "\($0)"]) }
+        case "ask", "change":
+            if state == "change" { rows(["Salt", "Pepper", "Flour", "Sugar"]) }
+            doc.ask(state == "ask" ? "my spice rack" : "in Spanish")
+            Task { while doc.isThinking { await pause(0.1) }; print(state, doc.message ?? "ok", doc.rows.map { $0.values["Text"] ?? "" }) }
+        case "table":
+            doc.fill(try! Imported(text: "Item\tShelf\tCode\nM4 bolts\tA1\tBIN-01\nM5 nuts\tA2\tBIN-02\nWashers\tB1\tBIN-03\nSprings\tB2\tBIN-04"))
+            doc.design = LabelSpec([.qr("{{Code}}"), .text("{{Item}}", bold: true)])
         case "bin", "wifi":
-            doc.open(Starter.all()[state == "bin" ? 1 : 4])
+            doc.open(Starter.all()[state == "bin" ? 1 : 5])
             if state == "bin" { doc.rows = [("Cables", "BIN-01"), ("M4 bolts", "BIN-02")].map { LabelRow(values: ["Text": $0, "QR code": $1]) }; doc.remember() }
         case "strip": rows(["R1", "R2", "C1", "C2"]); doc.finish = .strip
         case "held":
@@ -65,6 +74,7 @@ import SwiftUI
             doc.rows = [("Cables\nUSB-C", "BIN-01"), ("M4 bolts", "BIN-02"), ("Batteries 🔋", "BIN-03")].map { LabelRow(values: ["Text": $0, "QR code": $1]) }
         }
         window?.contentView = NSHostingView(rootView: MainView(service: service, doc: doc, showStyle: state == "style"))
+        if ProcessInfo.processInfo.environment["LABELLINK_SCREENSHOT_DARK"] == "1" { NSApp.appearance = NSAppearance(named: .darkAqua) }
         Task {
             await pause(2)
             _ = await wait(60) { !service.jobs.contains { !$0.isFinished } }
@@ -75,6 +85,9 @@ import SwiftUI
             NSApp.terminate(nil)
         }
     }
+
+    @objc func undoLabels(_ sender: Any?) { doc.undo() }
+    @objc func redoLabels(_ sender: Any?) { doc.redo() }
 
     /// Text selected in any app, from its Services menu: one label per line.
     @objc func makeLabels(_ board: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString>) {
@@ -88,11 +101,14 @@ import SwiftUI
     @objc func showWindow() {
         if window == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 760),
-                             styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+                             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
             w.title = "labellink"
+            w.titlebarAppearsTransparent = true
+            w.titleVisibility = .hidden
+            w.isMovableByWindowBackground = true
             w.isReleasedWhenClosed = false
             w.delegate = self
-            w.contentMinSize = NSSize(width: 960, height: 520)
+            w.contentMinSize = NSSize(width: 1000, height: 640)
             w.contentView = NSHostingView(rootView: MainView(service: .shared, doc: doc))
             w.center()
             w.setFrameAutosaveName("main")
@@ -111,7 +127,7 @@ import SwiftUI
             i.submenu = m; bar.addItem(i)
         }
         add("labellink", [("Hide labellink", "hide:", "h"), ("Quit labellink", "terminate:", "q")])
-        add("Edit", [("Undo", "undo:", "z"), ("Redo", "redo:", "Z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")])
+        add("Edit", [("Undo", "undoLabels:", "z"), ("Redo", "redoLabels:", "Z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")])
         add("Window", [("Close", "performClose:", "w"), ("Minimise", "performMiniaturize:", "m")])
         return bar
     }

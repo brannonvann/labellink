@@ -5,11 +5,12 @@
 ![labellink window](docs/window.png)
 
 - **No cable, no phone.** Epson's Mac software needs USB for this printer. labellink talks to it over Bluetooth.
+- **Type on the tape.** The label in the window is the label that comes out, blank ends included. Click a part to change it, drag it to move it.
+- **Sets that make themselves.** Type `Bin 1-20`, `A1-C4`, `Shelf A-F` or `Mon-Fri` and get all of them. After 110 to 115, the next set is one click away.
+- **Drop anything in.** An Excel or CSV file, a text list, or a photo of a handwritten list. Put a table's columns on the label with a click.
+- **Ask for labels.** On Macs with Apple Intelligence, type "my spice rack" to get a set, or "in Spanish" to change one. It runs on your Mac. Without it, everything else works the same.
 - **Start from a picture.** Bins, cables, folders, Wi-Fi codes, food dates and more. What you printed lately is one click away.
-- **Work on the tape.** Click a part of the label to change it, drag it to move it, drop a picture on it.
-- **Many labels in one go.** Type `Bin 1-20` and get twenty. Or paste a list, or open a CSV. Every line becomes a label and they print as one job.
-- **One design, many labels.** Each part of a design can be different on every label or the same on all. Save designs to use again.
-- **What you see is what comes out.** The preview is the whole piece of tape, blank ends included.
+- **Undo anything,** and find your labels where you left them.
 - **More than text.** QR codes, eight barcode types, pictures, emoji, borders, sideways text, white on black, mirrored text and cable flags.
 - **For AI and scripts.** An MCP server for Claude, ChatGPT and others, plus a command line tool.
 
@@ -17,20 +18,28 @@ Everything stays on your computer. No account and no cloud.
 
 ## Quick start
 
-You need macOS 14 or newer and Apple's developer tools (`xcode-select --install`).
+You need macOS 14 or newer.
+
+1. Download **labellink.zip** from the [latest release](https://github.com/brannonvann/labellink/releases/latest), open it, and drag **labellink** to Applications.
+2. Open it. macOS says it can't check the app, because labellink has no paid Apple developer account behind it. Click **Done**.
+3. Open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** beside labellink. This allows this one app and changes nothing else. You only do it once per version.
+
+[Apple advises](https://support.apple.com/en-us/102445) doing this only for apps you trust. If you'd rather build it yourself, which skips steps 2 and 3, install Apple's developer tools (`xcode-select --install`) and run:
 
 ```sh
 git clone https://github.com/brannonvann/labellink && cd labellink
 ./install.sh
 ```
 
+Then:
+
 1. Turn the printer on, with its Bluetooth on.
-2. Open **labellink** from Applications. The first time, click **Allow** when macOS asks about Bluetooth.
+2. Open **labellink**. The first time, click **Allow** when macOS asks about Bluetooth.
 3. Type a label and press **Print**.
 
 You don't need to pair the printer first. The tape width is read from the cartridge. The app also has a menu bar icon, and prints from the command line or AI don't open its window.
 
-To make labels from text in another app, select it, right-click and choose **Services → Make Labels**. Each line becomes a label.
+To make labels from text in another app, select it, right-click and choose **Services → Make Labels**. Each line becomes a label. **Tab** goes to the next label, and **Return** makes a second line.
 
 ## Less wasted tape
 
