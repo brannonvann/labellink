@@ -50,7 +50,7 @@ Options: `shape` and `cable_mm` for every label that doesn't set its own (a row 
 | `align` | `center` | `left`, `center` or `right`, when there's room to spare |
 | `border` | `none` | `line`, `thick`, `rounded`, `double` |
 | `inverted`, `mirror`, `rotate180` | false | white on black, mirror image, upside down |
-| `shape` | flat | `flag` loops round a cable and sticks to itself, with the content on both halves; `wrap` lies flat round a cable, for tight spots; `tab` folds over the edge of a page or folder |
+| `shape` | flat | `flag` loops round a cable and sticks to itself, with the content on both halves; `wrap` lies flat round a cable, for tight spots; `tab` folds over the edge of a page or folder. Flags and tabs fold at the solid line |
 | `cable_mm` | 6 | thickness of the cable for a flag or wrap: phone charger about 4, network cable 6, power cord 8, extension cord 10 |
 | `flag_wrap_mm` | | exact gap in a flag, instead of `cable_mm` |
 | `copies` | 1 | copies of this label |

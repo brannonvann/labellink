@@ -14,33 +14,31 @@ struct Sidebar: View {
     @State private var search = ""
     @State private var showDeleted = false
     @State private var renaming: UUID?
+    @AppStorage("hidesDesigns") private var hidesDesigns = false
     @FocusState private var isSearching: Bool
 
     var body: some View {
         let all = library.list
-        VStack(spacing: 8) {
-            // The very first labels have nothing to go back to.
-            if !all.isEmpty { if doc.isStarting { backButton } else { newButton } }
-            if doc.isStarting || all.isEmpty { designs } else {
-                if all.count > 6 || !search.isEmpty || isSearching { searchField }
-                labels(all)
+        GeometryReader { g in
+            VStack(alignment: .leading, spacing: 6) {
+                Button { if !all.isEmpty { withAnimation(.snappy) { hidesDesigns.toggle() } } } label: {
+                    HStack { title("New", "plus"); if !all.isEmpty { Image(systemName: hidesDesigns ? "chevron.right" : "chevron.down").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.trailing, 14) } }.contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel("New").accessibilityHint(hidesDesigns ? "Show designs" : "Hide designs")
+                if all.isEmpty { designs } else {
+                    if !hidesDesigns { designs.frame(height: max(180, (g.size.height - 60) * 0.48)) }
+                    Divider()
+                    title("My labels", "square.stack")
+                    if all.count > 6 || !search.isEmpty || isSearching { searchField }
+                    labels(all)
+                }
             }
         }
         .padding(.top, 44)
         .onReceive(NotificationCenter.default.publisher(for: .findLabels)) { _ in Task { isSearching = true } }
-        .animation(.snappy(duration: 0.25), value: doc.isStarting)
     }
 
-    private var newButton: some View {
-        Button { search = ""; doc.startNew() } label: {
-            Label("New", systemImage: "plus").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 9)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.accentColor.opacity(0.16))).foregroundStyle(Color.accentColor).contentShape(Rectangle())
-        }.buttonStyle(.plain).padding(.horizontal, 10)
-    }
-    private var backButton: some View {
-        Button { doc.isStarting = false } label: {
-            Label("My labels", systemImage: "chevron.left").font(.headline).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 9).padding(.horizontal, 8).contentShape(Rectangle())
-        }.buttonStyle(.plain).foregroundStyle(Color.accentColor).padding(.horizontal, 10)
+    private func title(_ t: String, _ symbol: String) -> some View {
+        Label(t, systemImage: symbol).font(.headline).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 14).padding(.vertical, 2)
     }
     private var searchField: some View {
         HStack(spacing: 6) {
@@ -51,16 +49,16 @@ struct Sidebar: View {
     }
 
     private var designs: some View {
-        ScrollView(showsIndicators: false) {
-            LazyVStack(alignment: .leading, spacing: 4) {
-                DesignTiles(doc: doc, templates: [], tapeMm: tapeMm)
-                HStack {
-                    header("Saved", "bookmark")
-                    Spacer()
-                    IconButton(title: "Save this design", symbol: "plus", action: saveDesign)
-                }
-                DesignTiles(doc: doc, templates: templates, tapeMm: tapeMm, showStarters: false) { n in try? TemplateStore().delete(n); templates = TemplateStore().names() }
-            }.padding(.horizontal, 10).padding(.bottom, 16)
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 4), GridItem(.flexible())], alignment: .leading, spacing: 2) {
+                DesignTiles(templates: templates, tapeMm: tapeMm, remove: { n in try? TemplateStore().delete(n); templates = TemplateStore().names() }) { search = ""; doc.startNew($0) }
+                Button(action: saveDesign) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        RoundedRectangle(cornerRadius: 4).stroke(style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])).overlay { Image(systemName: "bookmark") }.frame(width: 60, height: 28).frame(height: 34)
+                        Text("Save design").font(.caption)
+                    }.foregroundStyle(.secondary).padding(6).contentShape(Rectangle())
+                }.buttonStyle(.plain).help("Save the design of the open labels")
+            }.padding(.horizontal, 8).padding(.bottom, 10)
         }
     }
 
@@ -104,10 +102,11 @@ struct Sidebar: View {
             HStack { header("Deleted", "trash"); Spacer(); Image(systemName: showDeleted ? "chevron.down" : "chevron.right").font(.caption).foregroundStyle(.secondary).padding(.top, 12).padding(.trailing, 8) }.contentShape(Rectangle())
         }.buttonStyle(.plain)
         if showDeleted {
-            ForEach(library.deleted) { k in
+            // Not the same identity as in the list above, or a set put back is drawn here.
+            ForEach(library.deleted, id: \.deleted) { k in
                 GalleryTile(title: k.title, design: k.content.design, values: k.firstValues, tapeMm: tapeMm) { withAnimation(.snappy) { doc.undelete(k) } }
                     .opacity(0.6).overlay(alignment: .trailing) { Image(systemName: "arrow.uturn.backward.circle.fill").font(.title3).foregroundStyle(Color.accentColor).padding(.trailing, 6).allowsHitTesting(false) }
-                    .help("Put back").accessibilityHint("Put back")
+                    .help("Put back").accessibilityHint("Put back").id("deleted \(k.id)")
             }
         }
     }
@@ -151,10 +150,14 @@ struct KeptTile: View {
     @FocusState private var isTyping: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            if let l = try? kept.content.design.filled(with: kept.firstValues), case .success(let r) = RenderCache.render(l, tapeMm, .strip) {
-                TapeImage(label: r, height: 32).opacity(kept.content.isBlank ? 0.45 : 1)
-            } else { Image(systemName: "tag").foregroundStyle(.secondary).frame(height: 32) }
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: open) {
+                Group {
+                    if let l = try? kept.content.design.filled(with: kept.firstValues), case .success(let r) = RenderCache.render(l, tapeMm, .strip) {
+                        TapeImage(label: r, height: 32).opacity(kept.content.isBlank ? 0.45 : 1)
+                    } else { Image(systemName: "tag").foregroundStyle(.secondary).frame(height: 32) }
+                }.frame(maxWidth: .infinity, alignment: .leading).padding([.top, .horizontal], 8).padding(.bottom, 5).contentShape(Rectangle())
+            }.buttonStyle(.plain)
             HStack(spacing: 5) {
                 if isRenaming {
                     TextField("Name", text: $name).textFieldStyle(.plain).focused($isTyping)
@@ -163,21 +166,21 @@ struct KeptTile: View {
                         .onExitCommand { isRenaming = false }
                         .onChange(of: isTyping) { old, now in if old, !now, isRenaming { rename(name); isRenaming = false } }
                 } else {
-                    Text(kept.title.isEmpty ? "Labels" : kept.title).lineLimit(1).truncationMode(.tail).foregroundStyle(isOpen ? .primary : .secondary)
-                        .onTapGesture { if isOpen { isRenaming = true } else { open() } }
+                    Button { if isOpen { isRenaming = true } else { open() } } label: {
+                        Text(kept.title.isEmpty ? "Labels" : kept.title).lineLimit(1).truncationMode(.tail).foregroundStyle(isOpen ? .primary : .secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
                 }
-                Spacer(minLength: 0)
                 if let f = kept.file {
                     // An arrow when the file is behind; clicking saves it.
                     Button(action: saveFile) { Image(systemName: kept.isFileOld ? "arrow.down.doc" : "doc.fill") }.buttonStyle(.plain).foregroundStyle(kept.isFileOld ? Color.accentColor : .secondary)
                         .help(f.path).accessibilityLabel(kept.isFileOld ? "Save to file" : "Saved to file")
                 }
                 if kept.content.rows.count > 1 { Text("\(kept.content.rows.count)").foregroundStyle(.secondary).monospacedDigit() }
-            }.font(.caption)
+            }.font(.caption).padding([.bottom, .horizontal], 8)
         }
-        .frame(maxWidth: .infinity, alignment: .leading).padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 10).fill(isOpen ? Color.accentColor.opacity(0.18) : Color.primary.opacity(isHovered ? 0.08 : 0)))
-        .contentShape(Rectangle()).onTapGesture(perform: open)
         .overlay(alignment: .topTrailing) {
             if isHovered, !isRenaming {
                 HStack(spacing: 2) {
@@ -195,20 +198,19 @@ struct KeptTile: View {
     }
 }
 
-/// Designs as pictures of the tape. Clicking one keeps the words.
+/// Designs as pictures of the tape, or of the thing they go on.
 struct DesignTiles: View {
-    @ObservedObject var doc: Document
     let templates: [String]
     let tapeMm: Int
-    var showStarters = true
     var remove: ((String) -> Void)?
+    let choose: (Starter) -> Void
     private static let starters = Starter.all()
 
     var body: some View {
-        if showStarters { ForEach(Self.starters) { s in GalleryTile(title: s.title, design: s.design, values: s.sample, tapeMm: tapeMm) { doc.open(s) } } }
+        ForEach(Self.starters) { s in GalleryTile(title: s.title, design: s.design, values: s.sample, tapeMm: tapeMm, isSmall: true) { choose(s) } }
         ForEach(templates, id: \.self) { n in
             if let d = try? TemplateStore().load(n) {
-                GalleryTile(title: n, design: d, values: Dictionary(d.fields.map { ($0, "Abc") }, uniquingKeysWith: { a, _ in a }), tapeMm: tapeMm) { doc.open(template: d) }
+                GalleryTile(title: n, design: d, values: Dictionary(d.fields.map { ($0, "Abc") }, uniquingKeysWith: { a, _ in a }), tapeMm: tapeMm, isSmall: true) { choose(Starter(title: n, design: d, sample: [:])) }
                     .contextMenu { if let remove { Button("Move to Trash") { remove(n) } } }
             }
         }
@@ -220,16 +222,24 @@ struct GalleryTile: View {
     let design: LabelSpec
     let values: [String: String]
     let tapeMm: Int
+    /// Two next to each other, with cable labels and tabs in place.
+    var isSmall = false
     let action: () -> Void
     @State private var isHovered = false
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 5) {
-                if let l = try? design.filled(with: values), case .success(let r) = RenderCache.render(l, tapeMm, .strip) { TapeImage(label: r, height: 32).scaleEffect(isHovered ? 1.05 : 1, anchor: .leading) }
+            VStack(alignment: .leading, spacing: isSmall ? 4 : 5) {
+                if let l = try? design.filled(with: values), case .success(let r) = RenderCache.render(l, tapeMm, .strip) {
+                    Group {
+                        if isSmall, let m = design.mount {
+                            MountPicture(shape: m, label: r, cableMm: l.cableMm ?? LabelSpec.defaultCableMm).fixedSize().scaleEffect(m == .tab ? 0.55 : 0.64, anchor: .topLeading).frame(width: 98, height: 36, alignment: .topLeading).clipped()
+                        } else { TapeImage(label: r, height: isSmall ? 28 : 32).frame(height: isSmall ? 36 : nil) }
+                    }.scaleEffect(isHovered ? 1.05 : 1, anchor: .leading)
+                }
                 if let title { Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
             }
-            .frame(maxWidth: .infinity, alignment: .leading).padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(isSmall ? 6 : 8)
             .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(isHovered ? 0.08 : 0))).contentShape(Rectangle())
         }
         .buttonStyle(.plain).onHover { h in withAnimation(.snappy(duration: 0.15)) { isHovered = h } }

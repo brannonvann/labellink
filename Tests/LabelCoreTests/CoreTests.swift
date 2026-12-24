@@ -251,6 +251,13 @@ final class ShapeTests: XCTestCase {
             XCTAssertEqual(r.faces[0].lowerBound, r.bitmap.width - r.faces[1].upperBound, accuracy: 1)
         }
     }
+    func testFoldLineIsUnbroken() throws {
+        for (shape, tape) in [(LabelSpec.Shape.flag, 12), (.tab, 12), (.tab, 24), (.flag, 18)] {
+            let r = try Renderer.render(label(shape), tapeMm: tape), middle = (r.faces[0].upperBound + r.faces[1].lowerBound) / 2
+            let fold = (middle - 2...middle + 2).map { x in (0..<r.bitmap.height).filter { r.bitmap[x, $0] }.count }.max()
+            XCTAssertEqual(fold, r.bitmap.height)
+        }
+    }
     func testWrapGoesAllTheWayRound() throws {
         for mm in [3.0, 6, 12, 30] {
             for p in [Placement.first(.even), .following, .strip] {

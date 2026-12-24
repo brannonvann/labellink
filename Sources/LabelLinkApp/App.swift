@@ -58,7 +58,7 @@ import SwiftUI
         let state = ProcessInfo.processInfo.environment["LABELLINK_SCREENSHOT_STATE"] ?? "several"
         let doc = doc, service = PrintService.shared
         func rows(_ texts: [String]) { doc.rows = texts.map { LabelRow(values: ["Text": $0]) } }
-        func open(_ title: String) { doc.open(Starter.all().first { $0.title == title }!) }
+        func open(_ title: String) { doc.open(Starter.named(title)!) }
         switch state {
         case "first": break
         case "flag", "wrap":
@@ -92,7 +92,7 @@ import SwiftUI
         case "kept", "deleted", "search":
             let l = doc.library
             func add(_ title: String, _ t: [String], days: Double, name: String? = nil, pinned: Bool = false) {
-                let s = Starter.all().first { $0.title == title }!
+                let s = Starter.named(title)!
                 var k = Kept(name: name, content: .init(design: s.design, rows: t.map { v in .init(values: Dictionary(s.design.fields.map { ($0, v) }, uniquingKeysWith: { a, _ in a }), copies: 1) }), date: Date().addingTimeInterval(-days * 86400))
                 k.isPinned = pinned ? true : nil
                 l.put(k)
@@ -102,6 +102,7 @@ import SwiftUI
             add("Numbered", (110...121).map(String.init), days: 1)
             add("Folder", ["Taxes"], days: 2); add("Warning", ["Hot"], days: 40); add("Tab", ["2026"], days: 41); add("Barcode", ["A-0042"], days: 42)
             doc.open(l.list[0])
+            doc.flush()
             doc.flush()
             if state == "deleted" { doc.delete(l.list[2]) }
         default:
@@ -149,7 +150,8 @@ import SwiftUI
     @objc func saveLabels(_ sender: Any?) { showWindow(); doc.save() }
     @objc func saveLabelsAs(_ sender: Any?) { showWindow(); doc.saveAs() }
     @objc func duplicateLabels(_ sender: Any?) { showWindow(); doc.duplicateOpen() }
-    @objc func findLabels(_ sender: Any?) { showWindow(); doc.isStarting = false; NotificationCenter.default.post(name: .findLabels, object: nil) }
+    @objc func deleteLabels(_ sender: Any?) { showWindow(); doc.deleteOpen() }
+    @objc func findLabels(_ sender: Any?) { showWindow(); NotificationCenter.default.post(name: .findLabels, object: nil) }
     func applicationWillTerminate(_ n: Notification) { doc.flush() }
     func applicationDidResignActive(_ n: Notification) { doc.flush() }
     func applicationDidBecomeActive(_ n: Notification) { Task { await PrintService.shared.refreshIfOld() } }
@@ -162,7 +164,6 @@ import SwiftUI
         hasOpened = true
         doc.startNew()
         doc.addPasted(s)
-        doc.isStarting = false
         showWindow()
     }
 
@@ -180,7 +181,7 @@ import SwiftUI
             w.isMovableByWindowBackground = true
             w.isReleasedWhenClosed = false
             w.delegate = self
-            w.contentMinSize = NSSize(width: 1020, height: 640)
+            w.contentMinSize = NSSize(width: 1050, height: 640)
             w.contentView = NSHostingView(rootView: MainView(service: .shared, doc: doc))
             w.center()
             w.setFrameAutosaveName("main")
@@ -199,7 +200,7 @@ import SwiftUI
             i.submenu = m; bar.addItem(i)
         }
         add("labellink", [("Hide labellink", "hide:", "h"), ("Quit labellink", "terminate:", "q")])
-        add("File", [("New", "newLabels:", "n"), ("Open…", "openLabels:", "o"), ("Save", "saveLabels:", "s"), ("Save As…", "saveLabelsAs:", "S"), ("Duplicate", "duplicateLabels:", "d")])
+        add("File", [("New", "newLabels:", "n"), ("Open…", "openLabels:", "o"), ("Save", "saveLabels:", "s"), ("Save As…", "saveLabelsAs:", "S"), ("Duplicate", "duplicateLabels:", "d"), ("Delete", "deleteLabels:", "")])
         let recent = NSMenuItem(title: "Open Recent", action: nil, keyEquivalent: "")
         recent.submenu = recentMenu; recentMenu.delegate = self
         bar.items.last?.submenu?.insertItem(recent, at: 2)

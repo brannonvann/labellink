@@ -32,6 +32,10 @@ struct MountBar: View {
     }
 }
 
+private struct FoldLine: View {
+    var body: some View { Rectangle().fill(.blue).frame(width: 2.5) }
+}
+
 struct CableLine: View {
     var thickness: Double, isUpright = false
     var body: some View {
@@ -61,7 +65,7 @@ struct MountPicture: View {
     let label: RenderedLabel
     let cableMm: Double
     /// Points per mm.
-    private var k: Double { min(3.2, 150 / max(1, Tape.mm(fromDots: label.bitmap.width) / 2)) }
+    private var k: Double { min(3.2, 48 / Double(label.tapeMm), 150 / max(1, Tape.mm(fromDots: label.bitmap.width) / 2)) }
 
     var body: some View {
         let tape = Double(label.tapeMm) * k
@@ -70,7 +74,7 @@ struct MountPicture: View {
             case .flag:
                 HStack(spacing: 0) {
                     CableLine(thickness: cableMm * k, isUpright: true).frame(height: 56)
-                        .overlay { Rectangle().fill(.white).overlay(LinearGradient(colors: [.black.opacity(0.25), .clear, .black.opacity(0.1)], startPoint: .leading, endPoint: .trailing)).frame(height: tape) }
+                        .overlay { Rectangle().fill(.white).overlay(LinearGradient(colors: [.black.opacity(0.25), .clear, .black.opacity(0.1)], startPoint: .leading, endPoint: .trailing)).overlay { FoldLine() }.frame(height: tape) }
                     if let f = label.faces.last, let i = image((f.lowerBound - Tape.dots(fromMm: 1.5))..<label.bitmap.width) { tapeImage(i, tape) }
                 }
             case .wrap:
@@ -91,7 +95,7 @@ struct MountPicture: View {
                     let stuck = Tape.mm(fromDots: f.lowerBound) * k
                     HStack(spacing: 0) {
                         Color(red: 0.93, green: 0.82, blue: 0.55).frame(width: 60 + stuck, height: 56)
-                        tapeImage(i, tape).padding(.leading, -stuck)
+                        tapeImage(i, tape).overlay(alignment: .trailing) { FoldLine() }.padding(.leading, -stuck)
                     }
                 }
             }

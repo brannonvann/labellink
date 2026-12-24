@@ -33,7 +33,7 @@ import XCTest
         let first = d.openID
         d.startNew()
         XCTAssertNotEqual(d.openID, first); XCTAssertEqual(texts(d), [])
-        d.open(Starter.all().first { $0.title == "Food" }!); d.flush()
+        d.startNew(Starter.named("Food")!); d.flush()
         XCTAssertEqual(d.library.list.count, 1, "an empty set isn't kept")
         type(d, ["Soup"])
         XCTAssertEqual(d.library.list.count, 2)
@@ -46,6 +46,20 @@ import XCTest
         XCTAssertEqual(d.library[d.openID]?.content.rows[0].values["Shelf"], "A1", "columns that aren't on the label are kept")
         d.startNew(); type(d, ["110", "111", "112"]); d.openNextSet(); d.flush()
         XCTAssertEqual(Set(d.library.list.map(\.title)).intersection(["110 … 112", "113 … 115"]).count, 2)
+    }
+
+    func testDesignsStartNewSets() {
+        let d = make()
+        type(d, ["Salt", "Pepper"])
+        let first = d.openID, before = d.library[first]
+        for s in Starter.all() { d.startNew(s); d.flush(); XCTAssertEqual(d.design, s.design); XCTAssertTrue(d.undos.isEmpty) }
+        XCTAssertEqual(d.library.list, [before!], "looking at designs changes and keeps nothing")
+        d.startNew(Starter.named("Tab")!)
+        type(d, ["2026"])
+        XCTAssertEqual(d.library.list.count, 2); XCTAssertEqual(d.library[d.openID]?.content.design.shape, .tab); XCTAssertEqual(d.library[first], before)
+        // In the style panel, a design is for the open set and keeps its words.
+        d.open(Starter.named("Cable")!); d.flush()
+        XCTAssertEqual(texts(d), ["2026"]); XCTAssertEqual(d.library.list.count, 2)
     }
 
     func testGoingBackAfterClearing() {
@@ -77,6 +91,21 @@ import XCTest
         for k in d.library.list { d.delete(k) }
         XCTAssertEqual(texts(d), []); XCTAssertEqual(d.library.deleted.count, 2); XCTAssertTrue(d.library.list.isEmpty)
         d.library.flush(); XCTAssertEqual(onDisk().count, 2)
+    }
+
+    /// A row drawn before the delete still puts the set back when it's clicked.
+    func testOpeningAlwaysPutsBack() throws {
+        let d = make(); type(d, ["Salt"])
+        let old = d.library[d.openID]!
+        d.delete(old); d.open(old)
+        XCTAssertNil(d.library[old.id]?.deleted); XCTAssertEqual(d.openID, old.id)
+    }
+
+    func testTypingStartsAtTheFirstWords() {
+        let d = make()
+        for (name, field) in [("Breaker", "Number"), ("Bin", "Text"), ("Name tag", "Name"), ("Cable", "Text")] {
+            d.startNew(Starter.named(name)!); XCTAssertEqual(d.firstField, field, name)
+        }
     }
 
     func testNamePinAndDuplicate() {

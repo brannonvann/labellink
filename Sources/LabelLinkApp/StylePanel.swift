@@ -25,7 +25,7 @@ struct StylePanel: View {
             VStack(alignment: .leading, spacing: 14) {
                 // The same words in another design.
                 DisclosureGroup("Design") {
-                    VStack(alignment: .leading, spacing: 2) { DesignTiles(doc: doc, templates: templates, tapeMm: tapeMm) }
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 4), GridItem(.flexible())], alignment: .leading, spacing: 2) { DesignTiles(templates: templates, tapeMm: tapeMm) { doc.open($0) } }
                 }
                 ForEach(doc.design.elements.indices, id: \.self) { i in
                     let e = doc.design.elements[i]

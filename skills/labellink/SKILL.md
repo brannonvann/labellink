@@ -21,7 +21,7 @@ labellink prints on real tape from a Mac. The tools are `printer_status`, `previ
 | a few plain labels | `texts: ["Kitchen", "Garage"]` |
 | a numbered or lettered set | `range: "Bin 1-20"`, also `001-020`, `A1-C4`, `Shelf A-F`, `Mon-Fri`, `Jan-Dec` |
 | the same set with matching QR codes | `range` and `template: "Numbered"` |
-| something common | `template` with `rows`; `list_templates` shows the ready-made designs (Bin, Cable, Folder, Tab, Wi-Fi, Food, Barcode, Warning) and saved ones |
+| something common | `template` with `rows`; `list_templates` shows the ready-made designs (Drawer, Jar, Food, Bin, Cable, Cable wrap, Page tab, Folder, Wi-Fi, Link, Name tag, Breaker, Sign and more) and saved ones |
 | labels from a spreadsheet or list on the Mac | `file` with its path; for a table add a `design` with `{{Column name}}` fields |
 | labels from a photo or a pasted list | read it yourself, then `texts`, or `rows` with a design |
 | labels they made before | `list_labels`, then `kept` with the name |

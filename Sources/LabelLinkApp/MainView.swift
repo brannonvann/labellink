@@ -36,7 +36,7 @@ struct MainView: View {
     var body: some View {
         HStack(spacing: 0) {
             Sidebar(doc: doc, library: doc.library, templates: $templates, tapeMm: service.tapeMm) { savingName = ""; showSave = true }
-                .frame(width: 200).background(Color.primary.opacity(0.035))
+                .frame(width: 232).background(Color.primary.opacity(0.035))
             VStack(spacing: 0) {
                 tools.padding(.top, 14).padding(.horizontal, 20)
                 if !doc.columns.isEmpty { columnChips.padding(.top, 12) }
@@ -423,11 +423,11 @@ struct SetPiece: View {
 
     var body: some View {
         HStack(spacing: 5) {
-            piece
+            // A button, since a tap on the bare view is lost while the window is behind another.
+            Button { doc.current = row.id } label: { piece.contentShape(Rectangle()) }.buttonStyle(.plain)
             if doc.finish == .strip { DashedLine().frame(height: 40) } else if doc.finish == .each { Snip(size: 11).opacity(0.7) }
         }
         .contentShape(Rectangle())
-        .onTapGesture { doc.current = row.id }
         .onHover { isHovered = $0 }
         .overlay(alignment: .topLeading) { if isHovered && doc.rows.count > 1 { removeButton } }
         .accessibilityElement().accessibilityLabel(doc.text(row)).accessibilityAddTraits(isCurrent ? [.isButton, .isSelected] : .isButton)

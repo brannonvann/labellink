@@ -14,8 +14,11 @@ All notable changes to labellink. The format follows [Keep a Changelog](https://
 - New, Open Recent, Save, Save As and Duplicate in the File menu. Files that were moved are found again.
 - `list_labels`, `save_labels` and `kept` for AI tools, `labellink labels` and `--kept` on the command line. What they print is in the app's list too.
 
+- Twelve more ready-made designs, such as drawers, jars, name tags, breakers, links, prices and signs. Cable labels and page tabs are shown in place.
+
 ### Changed
-- The ready-made designs are under **New**, and under **Style** for a set that's open. ⌘N starts a new set; ⇧⌘N adds a label.
+- Cable flags and tabs have a solid fold line, so it isn't mistaken for a line to cut.
+- The ready-made designs are on the left above your labels, and start a new set. For the open set, they are under **Style**. ⌘N starts a new set; ⇧⌘N adds a label.
 - Pictures on labels are copied, so labels still work when the original is moved.
 - Wi-Fi labels are kept without their password.
 - Both ends of a flag are always the same length, so its halves meet.

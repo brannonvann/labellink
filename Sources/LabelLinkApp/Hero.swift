@@ -243,6 +243,7 @@ struct LabelCanvas: View {
                 }
                 PartsOverlay(label: label, doc: doc, visible: visible, pick: pick)
                 ForEach(typed(visible), id: \.field) { t in editor(t, g.size.height) }
+                Crease(label: label)
             }
         }
         // Tape stays white in dark mode, and so do its caret and selection.

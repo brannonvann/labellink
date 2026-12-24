@@ -25,7 +25,7 @@ struct DesignQuery: EntityStringQuery {
 @MainActor private func printNow(_ texts: [String], _ design: DesignEntity?, _ copies: Int) async throws -> String {
     var r = JobRequest()
     if let name = design?.id {
-        let starter = TemplateStore().names().contains(name) ? nil : Starter.all().first { $0.title == name }
+        let starter = TemplateStore().names().contains(name) ? nil : Starter.named(name)
         let fields = try (starter?.design ?? TemplateStore().load(name)).fields.filter { starter?.defaults[$0] == nil }
         r.template = name
         r.rows = texts.map { t in Dictionary(fields.map { ($0, t) }, uniquingKeysWith: { a, _ in a }) }

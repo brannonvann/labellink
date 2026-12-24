@@ -14,6 +14,8 @@ public struct RenderedLabel: Sendable {
     public var parts: [Part] = []
     /// The columns of each copy of the content on a flag, wrap or tab.
     public var faces: [Range<Int>] = []
+    /// Where a flag or tab folds.
+    public var fold: Int?
     public struct Part: Hashable, Sendable {
         public var index: Int, x: Int, width: Int
         /// Font size in dots, for plain text parts.
@@ -151,8 +153,9 @@ public enum Renderer {
         for i in 0..<sections { out.draw(section, x: start + i * (sectionWidth + wrap), y: 0) }
         var faces: [Range<Int>] = []
         if sections == 2 { for x in [start, start + sectionWidth + wrap] { faces.append(x..<(x + sectionWidth)) } }
-        // A fine line where it folds, to line up on the cable or the edge.
-        if sections == 2, wrap >= 7 { for y in 0..<height where y % 8 < 3 { out[start + sectionWidth + wrap / 2, y] = true } }
+        // Where it folds: an unbroken line. Lines to cut are dashed.
+        var fold = sections == 2 && wrap >= 7 ? start + sectionWidth + wrap / 2 : nil
+        if let x = fold { for y in 0..<height { out[x, y] = true; out[x + 1, y] = true } }
         var parts: [RenderedLabel.Part] = []
         for i in 0..<sections {
             var x = start + i * (sectionWidth + wrap) + sideInset + dx
@@ -160,11 +163,14 @@ public enum Renderer {
         }
         if (spec.rotate180 == true) != (spec.mirror == true) {
             for i in parts.indices { parts[i].x = total - parts[i].x - parts[i].width }
+            fold = fold.map { total - 1 - $0 }
             faces = faces.map { (total - $0.upperBound)..<(total - $0.lowerBound) }
         }
         if spec.rotate180 == true { out = out.rotated(quarterTurns: 2) }
         if spec.mirror == true { out = out.mirrored() }
-        return RenderedLabel(bitmap: out, tapeMm: tapeMm, warnings: ctx.warnings, leadDots: leadDots, parts: parts, faces: faces)
+        var label = RenderedLabel(bitmap: out, tapeMm: tapeMm, warnings: ctx.warnings, leadDots: leadDots, parts: parts, faces: faces)
+        label.fold = fold
+        return label
     }
 
     /// Reads along the cable, and repeats round it so some of it always shows. The blank end goes on top and holds it shut.

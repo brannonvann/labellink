@@ -61,7 +61,7 @@ struct LabelRow: Identifiable, Equatable {
 
     // MARK: Focus
 
-    func focus(_ field: String? = nil) { if let f = field ?? textField { focusRequest = (focusKey(row, f), UUID()) } }
+    func focus(_ field: String? = nil) { if let f = field ?? firstField { focusRequest = (focusKey(row, f), UUID()) } }
     /// Typing in a field marks its part on the tape.
     func didFocus(_ key: String) {
         guard let name = fields.first(where: { key.hasSuffix("/" + $0) }) else { return }
@@ -99,8 +99,6 @@ struct LabelRow: Identifiable, Equatable {
     let library: Library
     /// The set in the window. It's in the library once there is something in it.
     @Published private(set) var openID = UUID()
-    /// The sidebar shows the designs, for a set that was just started.
-    @Published var isStarting = false
     /// Just saved to a file, or just deleted, for a moment on screen.
     @Published var savedFile: String?
     @Published var justDeleted: Kept?
@@ -120,7 +118,6 @@ struct LabelRow: Identifiable, Equatable {
         seen = Snapshot(design: LabelSpec([.text("{{Text}}")]), rows: [], columns: [])
         seen = snapshot
         seenContent = content
-        isStarting = self.library.list.isEmpty
         // After every change, wherever it came from.
         watch = objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.check() }
         libraryWatch = self.library.$problem.removeDuplicates().sink { [weak self] p in if let p { self?.message = p } }
@@ -189,17 +186,23 @@ struct LabelRow: Identifiable, Equatable {
         // Labels that came along are kept right away.
         if !r.isEmpty { seenContent = nil; keep() }
     }
-    func startNew() {
-        if library[openID] != nil || !usedRows.isEmpty && !fields.isEmpty { (sample, defaults, density) = ([:], [:], 0); start(LabelSpec([.text("{{Text}}")])) }
-        isStarting = true
+    /// A new set. Nothing typed yet means there's no set to leave.
+    func startNew(_ s: Starter? = nil) {
+        check()
+        let s = s ?? Starter.all()[0]
+        if library[openID] != nil || !usedRows.isEmpty && !fields.isEmpty { (sample, defaults, density) = ([:], [:], 0); start(s.design) }
+        open(s)
+        // Choosing a design isn't a change to undo.
+        (seen, seenContent, undos, redos) = (snapshot, content, [], [])
+        current = rows[0].id
         focus()
     }
 
     func open(_ k: Kept) {
-        isStarting = false
         guard k.id != openID else { return }
         leave()
-        if k.deleted != nil { library.update(k.id) { $0.deleted = nil } }
+        // Whatever is open isn't deleted, even if the row clicked was drawn before the delete.
+        if library[k.id]?.deleted != nil { library.update(k.id) { $0.deleted = nil } }
         load(k.content)
         if let s = sessions[k.id], s.content == k.content {
             // Not written to disk in between, so passwords and undo are still here.
@@ -246,6 +249,7 @@ struct LabelRow: Identifiable, Equatable {
         library.put(n)
         open(n)
     }
+    func deleteOpen() { check(); if let k = library[openID] { delete(k) } }
     func duplicateOpen() { check(); if let k = library[openID] { duplicate(k) } }
     func rename(_ k: Kept, _ name: String) {
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -284,6 +288,11 @@ struct LabelRow: Identifiable, Equatable {
     /// Where plain text goes.
     var textField: String? { fields.first { $0 == "Text" } ?? design.elements.first { isTypedOnTape($0) }?.field ?? fields.first }
 
+    /// Where typing starts: the first words on the tape.
+    var firstField: String? {
+        design.elements.first { $0.type == .text || $0.type == .stack }.flatMap { LabelSpec([$0]).fields.first } ?? textField
+    }
+
     func newRow() -> LabelRow { LabelRow(values: defaults) }
 
     // MARK: Opening designs
@@ -309,7 +318,6 @@ struct LabelRow: Identifiable, Equatable {
         library.put(k)
         library.flush()
         UserDefaults.standard.set(openID.uuidString, forKey: Self.lastOpenKey)
-        isStarting = false
     }
 
     // MARK: Suggestions

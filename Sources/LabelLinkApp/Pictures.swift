@@ -95,6 +95,22 @@ extension Tape {
     static func fullDots(_ tapeMm: Int) -> Double { Double(dots(fromMm: Double(tapeMm))) }
 }
 
+/// The tape bending at its fold: a shadow that isn't printed.
+struct Crease: View {
+    let label: RenderedLabel
+    var body: some View {
+        if let f = label.fold {
+            GeometryReader { g in
+                let x = g.size.width * (Double(f) + 1) / Double(label.bitmap.width), w = max(6, g.size.height * 0.35)
+                HStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .blue.opacity(0.28)], startPoint: .leading, endPoint: .trailing).frame(width: w)
+                    LinearGradient(colors: [.blue.opacity(0.10), .clear], startPoint: .leading, endPoint: .trailing).frame(width: w)
+                }.frame(height: g.size.height).offset(x: x - w)
+            }.clipped().allowsHitTesting(false).accessibilityHidden(true)
+        }
+    }
+}
+
 struct TapeImage: View {
     let label: RenderedLabel
     var height = 64.0
@@ -104,6 +120,7 @@ struct TapeImage: View {
             let ratio = CGFloat(i.width) / CGFloat(i.height)
             // Long labels are squeezed to the window; the shape stays right.
             Image(decorative: i, scale: 2).resizable().aspectRatio(ratio, contentMode: .fit)
+                .overlay(Crease(label: label))
                 .overlay(Rectangle().stroke(.gray.opacity(0.6), lineWidth: 1))
                 .frame(idealWidth: height * ratio, maxWidth: height * ratio, idealHeight: height)
                 .fixedSize(horizontal: false, vertical: true)

@@ -93,7 +93,7 @@ public struct JobRequest: Codable, Sendable {
             var d = design, defaults: [String: String] = [:]
             if let template, d == nil {
                 // A saved design wins over a ready-made one with the same name.
-                if !templates.names().contains(template), let s = Starter.all().first(where: { $0.title.lowercased() == template.lowercased() }) {
+                if !templates.names().contains(template), let s = Starter.named(template) {
                     (d, defaults) = (s.design, s.defaults)
                 } else { d = try templates.load(template) }
             }
