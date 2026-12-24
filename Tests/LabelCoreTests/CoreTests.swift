@@ -215,16 +215,6 @@ final class StarterTests: XCTestCase {
         for t in ["Kitchen", "T-shirt", "Salt-Pepper", "C4-A1", "A1", "X-ray", "One\nTwo", "Wi-Fi", "555-1234", "12-23-2026", "Bin 20-1", "Size 5", "1.5-2"] { XCTAssertNil(Batch.range(in: t), t) }
     }
 
-    func testRecentsKeepNewestAndSkipWiFi() throws {
-        let u = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString)/recent.json"), store = RecentStore(url: u)
-        defer { try? FileManager.default.removeItem(at: u.deletingLastPathComponent()) }
-        for i in 0..<15 { try store.add(Recent(design: LabelSpec([.text("\(i)")]), rows: [])) }
-        try store.add(Recent(design: LabelSpec([.text("10")]), rows: []))
-        try store.add(Recent(design: LabelSpec([.qr("WIFI:T:WPA;S:x;P:secret;;")]), rows: []))
-        XCTAssertEqual(store.load().count, RecentStore.limit); XCTAssertEqual(store.load().first?.design.elements[0].text, "10")
-        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: u.path)[.posixPermissions] as? Int, 0o600)
-    }
-
     func testPartsCoverTheirInk() throws {
         for change in [{ (_: inout LabelSpec) in }, { s in s.rotate180 = true }, { s in s.mirror = true }, { s in s.lengthMm = 30 }, { s in s.border = .line; s.flagWrapMm = 10 }] {
             var s = LabelSpec([.text("Left"), .qr("x"), .text("R")]); change(&s)

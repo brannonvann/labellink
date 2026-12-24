@@ -9,7 +9,15 @@ All notable changes to labellink. The format follows [Keep a Changelog](https://
 - Flat wraps for cables in tight spots, and tabs that fold over a page or folder.
 - `shape` and `cable_mm` for AI tools and in label files, `--cable` and `--shape` on the command line.
 
+- Every set of labels is kept by itself, in a list of pictures with search, names, pins and undoable delete. Starting something new never replaces what was open.
+- Earlier versions of a set, including each time it was printed.
+- New, Open Recent, Save, Save As and Duplicate in the File menu. Files that were moved are found again.
+- `list_labels`, `save_labels` and `kept` for AI tools, `labellink labels` and `--kept` on the command line. What they print is in the app's list too.
+
 ### Changed
+- The ready-made designs are under **New**, and under **Style** for a set that's open. ⌘N starts a new set; ⇧⌘N adds a label.
+- Pictures on labels are copied, so labels still work when the original is moved.
+- Wi-Fi labels are kept without their password.
 - Both ends of a flag are always the same length, so its halves meet.
 
 ## [0.2.0] - 2026-12-23

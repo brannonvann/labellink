@@ -33,6 +33,7 @@ struct DesignQuery: EntityStringQuery {
     r.copies = copies
     let service = PrintService.shared
     let id = try service.submit(r.resolve())
+    if let sets = try? r.sets() { Library.shared.addPrinted(sets) }
     _ = await wait(600) { service.job(id)?.isFinished ?? true }
     guard let j = service.job(id), j.state == .done else { throw LabelError(service.job(id)?.message ?? "It didn't print.") }
     return j.total == 1 ? "Printed." : "Printed \(j.total) labels."

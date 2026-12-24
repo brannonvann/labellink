@@ -47,7 +47,7 @@ public enum Symbols {
     public static let all = "⚠⚡★♥✓✕☎✉✂☀❄♻⚙⌂➜←↑→↓☢☣⚕☕♫⚑☂✈⚓☠⚒♿⏻".map { "\($0)\u{FE0E}" }
 }
 
-/// A design with its labels. Used for what was printed lately, to bring back with one click.
+/// A design with its labels.
 public struct Recent: Codable, Hashable, Sendable {
     public struct Row: Codable, Hashable, Sendable {
         public var values: [String: String]
@@ -57,29 +57,5 @@ public struct Recent: Codable, Hashable, Sendable {
     public var design: LabelSpec
     public var rows: [Row]
     public init(design: LabelSpec, rows: [Row]) { self.design = design; self.rows = rows }
-    var isWiFi: Bool { design.elements.contains { $0.data?.hasPrefix("WIFI:") == true } }
-}
-
-public struct RecentStore: Sendable {
-    public static let limit = 12
-    let url: URL
-    public init(url: URL = AppPaths.support.appendingPathComponent("recent.json")) { self.url = url }
-
-    public func load() -> [Recent] { (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode([Recent].self, from: $0) } ?? [] }
-
-    /// Newest first. Wi-Fi labels are skipped, so no password is written to disk.
-    public func add(_ r: Recent) throws {
-        guard !r.isWiFi else { return }
-        try save([r] + load().filter { $0 != r }.prefix(Self.limit - 1))
-    }
-    public func remove(_ r: Recent) throws { try save(load().filter { $0 != r }) }
-
-    /// The labels in the window, so closing the app loses nothing. Wi-Fi labels clear it instead.
-    public func saveDraft(_ r: Recent) throws { try save(r.isWiFi ? [] : [r]) }
-
-    private func save(_ list: [Recent]) throws {
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONEncoder().encode(list).write(to: url, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-    }
+    public var isWiFi: Bool { design.elements.contains { $0.data?.hasPrefix("WIFI:") == true } }
 }

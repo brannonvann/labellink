@@ -12,5 +12,6 @@ let package = Package(
         // Command line tool and MCP server. They talk to the app over a local socket.
         .executableTarget(name: "labellink-cli", dependencies: ["LabelCore"], path: "Sources/labellink"),
         .testTarget(name: "LabelCoreTests", dependencies: ["LabelCore"]),
+        .testTarget(name: "LabelLinkAppTests", dependencies: ["LabelLinkApp", "LabelCore"]),
     ]
 )

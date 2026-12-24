@@ -15,6 +15,7 @@ labellink \(version) - print labels on an Epson LW-600P over Bluetooth or USB
   labellink preview ... -o out.png       same options as print, but makes a picture
   labellink feed [--no-cut]              feed blank tape, or push out a held label
   labellink jobs | cancel ID             recent jobs, or stop one
+  labellink labels [WORDS]               the sets kept in the app; print one with --kept NAME
   labellink templates                    list saved templates
   labellink template save NAME FILE.json | show NAME | delete NAME
   labellink probe [NAME]                 describe a printer, to add a new model; prints nothing
@@ -35,6 +36,7 @@ Options for print and preview
   --csv FILE           one label per row; {{column}} in TEXT is filled in
   --set name=value     value for a {{name}} field (repeatable)
   --range "A1-C4"      a set: "Bin 1-20", "Shelf A-F", "Mon-Fri"
+  --kept NAME          labels kept in the app
   --import FILE        Excel, CSV, text or .labels file; a list gives one label per line
   --sequence 001:10    ten labels, {{n}} = 001 to 010
   --hold               keep the last label in the printer until the next print, to save tape
@@ -46,7 +48,7 @@ Options for print and preview
 struct Arguments {
     var words: [String] = [], options: [String: [String]] = [:]
     static let flags: Set<String> = ["bold", "italic", "inverted", "mirror", "dither", "no-cut", "http", "help", "json", "hold"]
-    static let valued: Set<String> = ["qr", "barcode", "type", "image", "font", "size", "align", "border", "length", "margin", "flag", "cable", "shape", "csv", "set", "range", "import",
+    static let valued: Set<String> = ["qr", "barcode", "type", "image", "font", "size", "align", "border", "length", "margin", "flag", "cable", "shape", "csv", "set", "range", "import", "kept",
                                       "sequence", "copies", "cut", "density", "tape", "template", "file", "lead", "o", "port", "allow-origin"]
     init(_ a: [String]) throws {
         var i = 0, plain = false
@@ -104,8 +106,10 @@ func jobFromArguments(_ a: Arguments) throws -> PrintJob {
                 if a.has("inverted") { s.inverted = true }; if a.has("mirror") { s.mirror = true }
                 return s
             }
-            let specs = texts.isEmpty ? [try design(nil)] : try texts.map(design)
-            if a.has("csv") || a.has("set") || a.has("sequence") {
+            // A set, a file or kept labels need no text.
+            let isGiven = texts.isEmpty && ["range", "import", "kept"].contains(where: a.has) && !["qr", "barcode", "image"].contains(where: a.has)
+            let specs = isGiven ? [] : texts.isEmpty ? [try design(nil)] : try texts.map(design)
+            if isGiven {} else if a.has("csv") || a.has("set") || a.has("sequence") {
                 guard specs.count == 1 else { throw LabelError("Give a single TEXT when filling in fields.") }
                 r.design = specs[0]
             } else { r.labels = specs }
@@ -118,6 +122,7 @@ func jobFromArguments(_ a: Arguments) throws -> PrintJob {
             }, uniquingKeysWith: { _, b in b })]
         }
         r.range = a.string("range")
+        r.kept = a.string("kept")
         r.file = a.string("import")
         if let s = a.string("sequence") {
             let p = s.split(separator: ":")
@@ -170,6 +175,7 @@ func run() throws {
     case "cancel":
         var r = ServiceRequest(.cancel); r.id = a.words.first.flatMap(Int.init)
         print(Tools.describe(try ServiceClient.send(r).job!))
+    case "labels": print(Tools.listKept(a.words.joined(separator: " ")))
     case "templates":
         let s = TemplateStore()
         for n in s.names() { print(n + ((try? s.load(n)).map { $0.fields.isEmpty ? "" : "  (\($0.fields.joined(separator: ", ")))" } ?? "  (can't be read)")) }

@@ -23,6 +23,8 @@ public struct JobRequest: Codable, Sendable {
     public var rows: [[String: String]]?
     public var csv: String?
     public var sequence: Sequence?
+    /// Labels kept in the app, by name.
+    public var kept: String?
     /// Copies of the whole set, multiplied with each label's own copies.
     public var copies: Int?
     /// For every label that doesn't say itself. A thickness alone means a flag.
@@ -36,12 +38,30 @@ public struct JobRequest: Codable, Sendable {
     public var rawCut: [UInt8]?
     public init() {}
 
-    public func resolve(templates: TemplateStore = TemplateStore()) throws -> PrintJob {
+    public func resolve(templates: TemplateStore = TemplateStore(), library: LabelLibrary = LabelLibrary()) throws -> PrintJob { try build(templates, library).job }
+
+    /// The labels as sets to keep and edit.
+    public func sets(templates: TemplateStore = TemplateStore(), library: LabelLibrary = LabelLibrary()) throws -> [Recent] {
+        let b = try build(templates, library)
+        return b.set.map { [$0] } ?? Recent.sets(from: b.labels)
+    }
+
+    private func build(_ templates: TemplateStore, _ library: LabelLibrary) throws -> (job: PrintJob, labels: [LabelSpec], set: Recent?) {
+        var set: Recent?
+        func fill(_ d: LabelSpec, _ rows: [[String: String]]) throws -> [LabelSpec] {
+            set = Recent(design: d, rows: rows.map { .init(values: $0, copies: 1) })
+            return try Batch.merge(d, rows: rows)
+        }
+        func open(_ r: Recent) throws -> [LabelSpec] {
+            let rows = r.rows.isEmpty ? [Recent.Row(values: [:], copies: 1)] : r.rows
+            set = Recent(design: r.design, rows: rows)
+            return try zip(Batch.merge(r.design, rows: rows.map(\.values)), rows).map { var l = $0; l.copies = $1.copies; return l }
+        }
         var out = labels ?? []
         var texts = texts, rows = rows, list: [String]?
         let hasDesign = template != nil || design != nil
-        guard [labels != nil, texts != nil, rows != nil, csv != nil, sequence != nil, range != nil, file != nil].filter({ $0 }).count <= 1 else {
-            throw LabelError("Give the labels in one way: labels, texts, rows, csv, sequence, range or file.")
+        guard [labels != nil, texts != nil, rows != nil, csv != nil, sequence != nil, range != nil, file != nil, kept != nil].filter({ $0 }).count <= 1 else {
+            throw LabelError("Give the labels in one way: labels, texts, rows, csv, sequence, range, file or kept.")
         }
         if let range {
             guard let l = Batch.range(in: range) else { throw LabelError("\"\(range)\" isn't a set. Use a form like Bin 1-20, A1-C4, Shelf A-F or Mon-Fri.") }
@@ -49,8 +69,7 @@ public struct JobRequest: Codable, Sendable {
         }
         if let file, file.lowercased().hasSuffix("." + LabelFile.ext) {
             guard !hasDesign else { throw LabelError("A .labels file has its own design. Leave out template and design.") }
-            let r = try LabelFile.read(URL(fileURLWithPath: (file as NSString).expandingTildeInPath))
-            out = try zip(Batch.merge(r.design, rows: r.rows.map(\.values)), r.rows).map { var l = $0; l.copies = $1.copies; return l }
+            out = try open(LabelFile.read(URL(fileURLWithPath: (file as NSString).expandingTildeInPath)))
         } else if let file {
             switch try Imported(file: URL(fileURLWithPath: (file as NSString).expandingTildeInPath)) {
             case .list(let l): list = l
@@ -58,6 +77,11 @@ public struct JobRequest: Codable, Sendable {
                 guard hasDesign else { throw LabelError("The file is a table. Add a design with fields named after its columns: \(t.columns.joined(separator: ", ")).") }
                 rows = t.rows
             }
+        }
+        if let kept {
+            guard !hasDesign else { throw LabelError("Kept labels have their own design. Leave out template and design.") }
+            let c = try library.find(kept).content
+            out = try open(Recent(design: c.design, rows: c.rows))
         }
         if !hasDesign, let list { texts = list }
         if let texts {
@@ -76,9 +100,9 @@ public struct JobRequest: Codable, Sendable {
             guard let d else { throw LabelError("There is no design.") }
             // Each entry of a plain list goes in every field, so a code matches its text.
             if let l = list { rows = l.map { v in Dictionary(d.fields.map { ($0, defaults[$0] ?? v) }, uniquingKeysWith: { a, _ in a }) } }
-            if let rows { out = try Batch.merge(d, rows: rows.map { defaults.merging($0) { _, given in given } }) }
-            else if let csv { out = try Batch.merge(d, rows: CSV.parse(csv)) }
-            else if let s = sequence { out = try Batch.merge(d, rows: Batch.sequence(start: s.start, count: s.count, step: s.step ?? 1)) }
+            if let rows { out = try fill(d, rows.map { defaults.merging($0) { _, given in given } }) }
+            else if let csv { out = try fill(d, CSV.parse(csv)) }
+            else if let s = sequence { out = try fill(d, Batch.sequence(start: s.start, count: s.count, step: s.step ?? 1)) }
             else if d.fields.isEmpty { out = [d] }
             else { throw LabelError("This design needs values for: \(d.fields.joined(separator: ", ")).") }
         } else if rows != nil || csv != nil || sequence != nil {
@@ -88,6 +112,11 @@ public struct JobRequest: Codable, Sendable {
         for i in out.indices where shape != nil || cableMm != nil {
             if out[i].mount == nil { out[i].shape = shape ?? .flag }
             if let cableMm, out[i].cableMm == nil, out[i].flagWrapMm == nil { out[i].cableMm = cableMm }
+        }
+        if shape != nil || cableMm != nil, var s = set {
+            if s.design.mount == nil { s.design.shape = shape ?? .flag }
+            if let cableMm, s.design.cableMm == nil, s.design.flagWrapMm == nil { s.design.cableMm = cableMm }
+            set = s
         }
         var job = PrintJob(labels: out, cut: cut, density: density, tapeMm: tapeMm)
         job.rawCut = rawCut; job.lead = lead; job.hold = hold
@@ -101,7 +130,7 @@ public struct JobRequest: Codable, Sendable {
             } else { job.labels = Array(repeating: out, count: copies).flatMap { $0 } }
         }
         _ = try job.expanded()
-        return job
+        return (job, out, set)
     }
 
     /// True if any image is read from this Mac's disk.

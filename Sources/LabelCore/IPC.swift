@@ -20,6 +20,8 @@ public struct ServiceRequest: Codable, Sendable {
     public enum Method: String, Codable, Sendable { case ping, status, print, job, jobs, cancel, feed, show, probe, use }
     public var method: Method
     public var job: PrintJob?
+    /// The labels of the job as they can be edited, for the app's list.
+    public var sets: [Recent]?
     public var id: Int?
     public var cut: Bool?
     /// Part of a printer's Bluetooth name, for `probe` and `use`.

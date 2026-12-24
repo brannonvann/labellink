@@ -4,9 +4,13 @@ import SwiftUI
 
 /// A normal app with a Dock icon and a window. Started by the command line tool or an AI client, it
 /// stays in the menu bar until someone opens it, so background prints don't steal the screen.
-@main @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+@main @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     private var window: NSWindow?
-    private let doc = Document()
+    private let doc = Document(library: ProcessInfo.processInfo.environment["LABELLINK_SCREENSHOT"] == nil ? .shared : AppDelegate.sampleLibrary)
+    private var hasOpened = false
+    private let recentMenu = NSMenu(title: "Open Recent")
+    /// Pictures for the docs never touch the real labels.
+    private static let sampleLibrary = Library(LabelLibrary(directory: FileManager.default.temporaryDirectory.appendingPathComponent("labellink-\(UUID().uuidString)/Labels")))
     private var item: NSStatusItem?
     private var server: ServiceServer?
 
@@ -41,7 +45,8 @@ import SwiftUI
         NSApp.servicesProvider = self
         PrintService.shared.watchCable()
         NotificationCenter.default.addObserver(self, selector: #selector(showWindow), name: .showWindow, object: nil)
-        if ProcessInfo.processInfo.environment["LABELLINK_SCREENSHOT"] == nil { doc.loadDraft() }
+        // A file that started the app is already open.
+        if !hasOpened, ProcessInfo.processInfo.environment["LABELLINK_SCREENSHOT"] == nil { doc.openLast() }
         // Shortcuts, files and services start the app too, and show the window only if they need it.
         let isNormalStart = n.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool ?? true
         if !background, isNormalStart || window != nil { showWindow() } else if window == nil { NSApp.setActivationPolicy(.accessory) }
@@ -51,7 +56,7 @@ import SwiftUI
     /// Pictures of the window for the docs, with sample labels. Only works with the simulated printer.
     private func takeScreenshot(_ path: String) {
         let state = ProcessInfo.processInfo.environment["LABELLINK_SCREENSHOT_STATE"] ?? "several"
-        let doc = Document(), service = PrintService.shared
+        let doc = doc, service = PrintService.shared
         func rows(_ texts: [String]) { doc.rows = texts.map { LabelRow(values: ["Text": $0]) } }
         func open(_ title: String) { doc.open(Starter.all().first { $0.title == title }!) }
         switch state {
@@ -84,6 +89,21 @@ import SwiftUI
             rows(["Kitchen"]); doc.finish = .hold
             _ = try? service.submit(doc.job())
             rows(["Garage"])
+        case "kept", "deleted", "search":
+            let l = doc.library
+            func add(_ title: String, _ t: [String], days: Double, name: String? = nil, pinned: Bool = false) {
+                let s = Starter.all().first { $0.title == title }!
+                var k = Kept(name: name, content: .init(design: s.design, rows: t.map { v in .init(values: Dictionary(s.design.fields.map { ($0, v) }, uniquingKeysWith: { a, _ in a }), copies: 1) }), date: Date().addingTimeInterval(-days * 86400))
+                k.isPinned = pinned ? true : nil
+                l.put(k)
+            }
+            add("Text", ["Salt", "Pepper", "Thyme", "Basil", "Cumin"], days: 0.01, name: "Spice rack", pinned: true)
+            add("Cable", ["TV", "Lamp", "Router"], days: 0.02)
+            add("Numbered", (110...121).map(String.init), days: 1)
+            add("Folder", ["Taxes"], days: 2); add("Warning", ["Hot"], days: 40); add("Tab", ["2026"], days: 41); add("Barcode", ["A-0042"], days: 42)
+            doc.open(l.list[0])
+            doc.flush()
+            if state == "deleted" { doc.delete(l.list[2]) }
         default:
             doc.design = LabelSpec([.qr("{{QR code}}"), .text("{{Text}}")])
             doc.rows = [("Cables\nUSB-C", "BIN-01"), ("M4 bolts", "BIN-02"), ("Batteries 🔋", "BIN-03")].map { LabelRow(values: ["Text": $0, "QR code": $1]) }
@@ -102,15 +122,36 @@ import SwiftUI
     }
 
     func application(_ app: NSApplication, open urls: [URL]) {
+        hasOpened = true
         _ = doc.drop(urls)
         showWindow()
     }
     @objc func openLabels(_ sender: Any?) {
         let p = NSOpenPanel()
+        p.allowsMultipleSelection = true
         showWindow()
-        if p.runModal() == .OK, let u = p.url { _ = doc.drop([u]) }
+        if p.runModal() == .OK { _ = doc.drop(p.urls) }
     }
-    @objc func saveLabels(_ sender: Any?) { doc.save() }
+    @objc func newLabels(_ sender: Any?) { showWindow(); doc.startNew() }
+    @objc func openRecent(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID, let k = doc.library[id] else { return }
+        showWindow(); doc.open(k)
+    }
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu === recentMenu else { return }
+        menu.removeAllItems()
+        for k in doc.library.list.sorted(by: { $0.lastUsed > $1.lastUsed }).prefix(25) {
+            let t = k.title.isEmpty ? "Labels" : String(k.title.prefix(50)), n = k.content.rows.count
+            let i = menu.addItem(withTitle: n > 1 ? "\(t)  (\(n))" : t, action: #selector(openRecent), keyEquivalent: "")
+            i.target = self; i.representedObject = k.id; i.state = k.id == doc.openID ? .on : .off
+        }
+    }
+    @objc func saveLabels(_ sender: Any?) { showWindow(); doc.save() }
+    @objc func saveLabelsAs(_ sender: Any?) { showWindow(); doc.saveAs() }
+    @objc func duplicateLabels(_ sender: Any?) { showWindow(); doc.duplicateOpen() }
+    @objc func findLabels(_ sender: Any?) { showWindow(); doc.isStarting = false; NotificationCenter.default.post(name: .findLabels, object: nil) }
+    func applicationWillTerminate(_ n: Notification) { doc.flush() }
+    func applicationDidResignActive(_ n: Notification) { doc.flush() }
     func applicationDidBecomeActive(_ n: Notification) { Task { await PrintService.shared.refreshIfOld() } }
     @objc func undoLabels(_ sender: Any?) { doc.undo() }
     @objc func redoLabels(_ sender: Any?) { doc.redo() }
@@ -118,13 +159,18 @@ import SwiftUI
     /// Text selected in any app, from its Services menu: one label per line.
     @objc func makeLabels(_ board: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString>) {
         guard let s = board.string(forType: .string) else { return }
+        hasOpened = true
+        doc.startNew()
         doc.addPasted(s)
+        doc.isStarting = false
         showWindow()
     }
 
-    func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { showWindow(); return false }
+    func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { show(inFront: false); return false }
 
-    @objc func showWindow() {
+    @objc func showWindow() { show(inFront: true) }
+    /// A click in the Dock already brings the app to the front. When something else opens it, the person may be typing elsewhere.
+    private func show(inFront: Bool) {
         if window == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 760),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
@@ -134,7 +180,7 @@ import SwiftUI
             w.isMovableByWindowBackground = true
             w.isReleasedWhenClosed = false
             w.delegate = self
-            w.contentMinSize = NSSize(width: 1000, height: 640)
+            w.contentMinSize = NSSize(width: 1020, height: 640)
             w.contentView = NSHostingView(rootView: MainView(service: .shared, doc: doc))
             w.center()
             w.setFrameAutosaveName("main")
@@ -142,7 +188,7 @@ import SwiftUI
         }
         NSApp.setActivationPolicy(.regular)
         window?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        if inFront { NSApp.activate(ignoringOtherApps: true) }
     }
 
     private func mainMenu() -> NSMenu {
@@ -153,8 +199,12 @@ import SwiftUI
             i.submenu = m; bar.addItem(i)
         }
         add("labellink", [("Hide labellink", "hide:", "h"), ("Quit labellink", "terminate:", "q")])
-        add("File", [("Open…", "openLabels:", "o"), ("Save…", "saveLabels:", "s")])
-        add("Edit", [("Undo", "undoLabels:", "z"), ("Redo", "redoLabels:", "Z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")])
+        add("File", [("New", "newLabels:", "n"), ("Open…", "openLabels:", "o"), ("Save", "saveLabels:", "s"), ("Save As…", "saveLabelsAs:", "S"), ("Duplicate", "duplicateLabels:", "d")])
+        let recent = NSMenuItem(title: "Open Recent", action: nil, keyEquivalent: "")
+        recent.submenu = recentMenu; recentMenu.delegate = self
+        bar.items.last?.submenu?.insertItem(recent, at: 2)
+        bar.items.last?.submenu?.insertItem(.separator(), at: 3)
+        add("Edit", [("Find", "findLabels:", "f"), ("Undo", "undoLabels:", "z"), ("Redo", "redoLabels:", "Z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"), ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")])
         add("Window", [("Close", "performClose:", "w"), ("Minimise", "performMiniaturize:", "m")])
         return bar
     }

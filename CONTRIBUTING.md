@@ -19,7 +19,7 @@ See [docs/NEW-PRINTER.md](docs/NEW-PRINTER.md).
 
 | Where | What's in it |
 | --- | --- |
-| `Sources/LabelCore` | printer bytes, label format, drawing, barcodes, CSV, templates, the socket. No Bluetooth. |
+| `Sources/LabelCore` | printer bytes, label format, drawing, barcodes, CSV, templates, kept labels, the socket. No Bluetooth. |
 | `Sources/LabelLinkApp` | the Mac app: Bluetooth, print queue, window |
 | `Sources/labellink` | command line tool and MCP server |
 

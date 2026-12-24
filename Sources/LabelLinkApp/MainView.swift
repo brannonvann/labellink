@@ -35,8 +35,8 @@ struct MainView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            Gallery(doc: doc, templates: $templates, tapeMm: service.tapeMm) { savingName = ""; showSave = true }
-                .frame(width: 188).background(Color.primary.opacity(0.035))
+            Sidebar(doc: doc, library: doc.library, templates: $templates, tapeMm: service.tapeMm) { savingName = ""; showSave = true }
+                .frame(width: 200).background(Color.primary.opacity(0.035))
             VStack(spacing: 0) {
                 tools.padding(.top, 14).padding(.horizontal, 20)
                 if !doc.columns.isEmpty { columnChips.padding(.top, 12) }
@@ -48,19 +48,19 @@ struct MainView: View {
                 bottom.padding(16)
             }
             if showStyle {
-                StylePanel(doc: doc).frame(width: 300).background(Color.primary.opacity(0.035)).transition(.move(edge: .trailing))
+                StylePanel(doc: doc, templates: templates, tapeMm: service.tapeMm).frame(width: 300).background(Color.primary.opacity(0.035)).transition(.move(edge: .trailing))
             }
         }
         .background(backdrop)
         .ignoresSafeArea()
         .overlay(alignment: .top) { notice.padding(.top, 70) }
+        .overlay(alignment: .bottom) { toast.padding(.bottom, 110) }
         .overlay { if isDropping { dropFrame } }
         .overlay { if doc.picture != nil { pictureChoice } }
         .overlay { if let s = service.stopped { StoppedView(stopped: s, service: service) { m in doc.message = m } } }
         .dropDestination(for: URL.self) { urls, _ in doc.drop(urls) } isTargeted: { isDropping = $0 }
         .animation(.snappy(duration: 0.25), value: showStyle)
         .task { doc.focus(); _ = try? await service.refresh() }
-        .onChange(of: doc.snapshot) { old, _ in doc.changed(from: old) }
         .onChange(of: doc.design.fields) { _, _ in doc.focus() }
         .onChange(of: doc.current) { _, _ in doc.focus() }
         .alert("Save design", isPresented: $showSave) {
@@ -105,6 +105,7 @@ struct MainView: View {
             HStack(spacing: 2) {
                 IconButton(title: "Undo", symbol: "arrow.uturn.backward", isEnabled: !doc.undos.isEmpty) { doc.undo() }
                 IconButton(title: "Redo", symbol: "arrow.uturn.forward", isEnabled: !doc.redos.isEmpty) { doc.redo() }
+                VersionsButton(doc: doc, library: doc.library, tapeMm: service.tapeMm)
                 ShareButton(doc: doc)
                 IconButton(title: "True size", symbol: "ruler", isOn: trueSize) { trueSize.toggle() }
             }.padding(5).card()
@@ -235,6 +236,20 @@ struct MainView: View {
         }
     }
 
+    /// What just happened to the labels, for a moment.
+    @ViewBuilder private var toast: some View {
+        Group {
+            if let k = doc.justDeleted {
+                HStack(spacing: 12) {
+                    Label(k.title.isEmpty ? "Labels" : k.title, systemImage: "trash").lineLimit(1)
+                    Button("Undo") { withAnimation(.snappy) { doc.undelete(k) } }
+                }
+            } else if let f = doc.savedFile { Label(f, systemImage: "checkmark.circle.fill").foregroundStyle(.green).lineLimit(1) }
+        }.font(.headline).padding(.horizontal, 18).padding(.vertical, 10).frame(maxWidth: 420).fixedSize(horizontal: true, vertical: true)
+            .background(Capsule().fill(Color(nsColor: .windowBackgroundColor)).opacity(doc.justDeleted == nil && doc.savedFile == nil ? 0 : 1))
+            .shadow(color: .black.opacity(0.2), radius: 12, y: 4)
+    }
+
     private var dropFrame: some View {
         RoundedRectangle(cornerRadius: 14).stroke(Color.accentColor, style: StrokeStyle(lineWidth: 4, dash: [12, 8])).padding(8)
             .overlay { Image(systemName: "tray.and.arrow.down.fill").font(.system(size: 60)).foregroundStyle(Color.accentColor) }
@@ -355,69 +370,6 @@ struct IconButton: View {
     }
 }
 
-// MARK: - The designs
-
-/// Designs to start from, as pictures of the tape.
-struct Gallery: View {
-    @ObservedObject var doc: Document
-    @Binding var templates: [String]
-    let tapeMm: Int
-    let save: () -> Void
-    private let starters = Starter.all()
-
-    var body: some View {
-        ScrollView(showsIndicators: false) {
-            LazyVStack(alignment: .leading, spacing: 4) {
-                ForEach(starters) { s in GalleryTile(title: s.title, design: s.design, values: s.sample, tapeMm: tapeMm) { doc.open(s) } }
-                if !doc.recents.isEmpty {
-                    header("clock", "Recent")
-                    ForEach(doc.recents, id: \.self) { r in
-                        GalleryTile(title: r.rows.count > 1 ? "\(r.rows.count)" : nil, design: r.design, values: r.rows.first?.values ?? [:], tapeMm: tapeMm) { doc.open(r) }
-                            .contextMenu { Button("Remove") { try? RecentStore().remove(r); doc.recents = RecentStore().load() } }
-                    }
-                }
-                HStack {
-                    header("bookmark", "Saved")
-                    Spacer()
-                    IconButton(title: "Save this design", symbol: "plus", action: save)
-                }
-                ForEach(templates, id: \.self) { n in
-                    if let d = try? TemplateStore().load(n) {
-                        GalleryTile(title: n, design: d, values: Dictionary(d.fields.map { ($0, "Abc") }, uniquingKeysWith: { a, _ in a }), tapeMm: tapeMm) { doc.open(template: d) }
-                            .contextMenu { Button("Move to Trash") { try? TemplateStore().delete(n); templates = TemplateStore().names() } }
-                    }
-                }
-            }.padding(.horizontal, 10).padding(.top, 44).padding(.bottom, 16)
-        }
-    }
-
-    private func header(_ symbol: String, _ title: String) -> some View {
-        Label(title, systemImage: symbol).font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.leading, 8).padding(.top, 12)
-    }
-}
-
-struct GalleryTile: View {
-    let title: String?
-    let design: LabelSpec
-    let values: [String: String]
-    let tapeMm: Int
-    let action: () -> Void
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 5) {
-                if let l = try? design.filled(with: values), case .success(let r) = RenderCache.render(l, tapeMm, .strip) { TapeImage(label: r, height: 32).scaleEffect(isHovered ? 1.05 : 1, anchor: .leading) }
-                if let title { Text(title).font(.caption).foregroundStyle(.secondary) }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading).padding(8)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(isHovered ? 0.08 : 0))).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).onHover { h in withAnimation(.snappy(duration: 0.15)) { isHovered = h } }
-        .accessibilityLabel(title ?? values.values.sorted().joined(separator: ", "))
-    }
-}
-
 // MARK: - The set
 
 /// Every label in the set as a piece of tape. Click one to work on it.
@@ -451,7 +403,7 @@ struct SetView: View {
         Button { withAnimation(.snappy) { doc.addRow() } } label: {
             Image(systemName: "plus").font(.title3.weight(.semibold)).frame(width: 64, height: 40)
                 .background(RoundedRectangle(cornerRadius: 4).stroke(style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))).contentShape(Rectangle())
-        }.buttonStyle(.plain).foregroundStyle(.secondary).keyboardShortcut("n").help("Add label").accessibilityLabel("Add label")
+        }.buttonStyle(.plain).foregroundStyle(.secondary).keyboardShortcut("n", modifiers: [.command, .shift]).help("Add label").accessibilityLabel("Add label")
     }
 
     private func nextTile(_ n: [String]) -> some View {

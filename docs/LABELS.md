@@ -32,6 +32,7 @@ Give the labels in **one** of these ways:
 | `labels` | list of labels (below) |
 | `range` | a set in short form: `Bin 1-20`, `A1-C4`, `Shelf A-F`, `Mon-Fri`, `Jan-Dec` |
 | `file` | path of an Excel, CSV or text file on this Mac; a list gives one label per line |
+| `kept` | the name of labels kept in the app |
 | `template` or `design` | the name of a saved template or a ready-made design (such as `Numbered` or `Bin`), or a label with `{{field}}` placeholders, filled from one of `rows` (list of objects), `csv` (text with a header line) or `sequence` (`{"start": "001", "count": 10, "step": 1}`, fills `{{n}}`), `range` (each entry fills every field) or `file` (columns fill the fields with their names) |
 
 A blank value leaves that part out of its label. A missing one stops the job before anything prints.

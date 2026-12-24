@@ -17,10 +17,16 @@ func or<T>(_ b: Binding<T?>, _ d: T) -> Binding<T> { Binding(get: { b.wrappedVal
 
 struct StylePanel: View {
     @ObservedObject var doc: Document
+    var templates: [String] = []
+    var tapeMm = 12
 
     var body: some View {
         ScrollViewReader { reader in ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                // The same words in another design.
+                DisclosureGroup("Design") {
+                    VStack(alignment: .leading, spacing: 2) { DesignTiles(doc: doc, templates: templates, tapeMm: tapeMm) }
+                }
                 ForEach(doc.design.elements.indices, id: \.self) { i in
                     let e = doc.design.elements[i]
                     GroupBox {

@@ -5,7 +5,7 @@ description: Design, preview and print labels on an Epson LabelWorks label print
 
 # Printing labels with labellink
 
-labellink prints on real tape from a Mac. The tools are `printer_status`, `preview_labels`, `print_labels`, `print_job`, `cancel_print`, `feed_tape`, `list_templates`, `save_template` and `delete_template`. If they aren't there but you can run commands on the Mac, the same things work with `/Applications/labellink.app/Contents/Helpers/labellink help`.
+labellink prints on real tape from a Mac. The tools are `printer_status`, `preview_labels`, `print_labels`, `print_job`, `cancel_print`, `feed_tape`, `list_labels`, `save_labels`, `list_templates`, `save_template` and `delete_template`. If they aren't there but you can run commands on the Mac, the same things work with `/Applications/labellink.app/Contents/Helpers/labellink help`.
 
 ## Every time
 
@@ -24,6 +24,7 @@ labellink prints on real tape from a Mac. The tools are `printer_status`, `previ
 | something common | `template` with `rows`; `list_templates` shows the ready-made designs (Bin, Cable, Folder, Tab, Wi-Fi, Food, Barcode, Warning) and saved ones |
 | labels from a spreadsheet or list on the Mac | `file` with its path; for a table add a `design` with `{{Column name}}` fields |
 | labels from a photo or a pasted list | read it yourself, then `texts`, or `rows` with a design |
+| labels they made before | `list_labels`, then `kept` with the name |
 | their own look | `design` with `{{fields}}` and `rows`, or `labels` when each one differs |
 
 To continue a set, start after the last number: after 110-115 comes `116-121`.
@@ -35,6 +36,7 @@ To continue a set, start after the last number: after 110-115 comes `116-121`.
 - Use a `border`, bold text or a solid symbol such as ⚠ for things that must stand out. Emoji become dots, so symbols look sharper.
 - For a cable, send `cable_mm` with its thickness: phone charger 4, network cable 6, power cord 8, extension cord 10. That makes a **flag**: it loops round the cable and sticks to itself, so the plugs can stay on. For cables of different sizes, use `template: "Cable"` and `rows` with a `cable_mm` in each. Offer two copies, one for each end.
 - `shape: "wrap"` lies flat round the cable, for tight spots. It can come off a cable that bends a lot, so prefer a flag. `shape: "tab"` folds over the edge of a page or folder.
+- When they'd rather look things over or finish the labels themselves, `save_labels` puts them in the app's list without printing. It never replaces other labels.
 - Offer `save_template` when they'll want the same design again.
 
 ## Saving tape

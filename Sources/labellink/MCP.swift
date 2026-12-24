@@ -21,6 +21,8 @@ struct MCPServer: Sendable {
     For labels under 20 mm use cut "strip". \
     For a set of similar labels, use one design with {{fields}} and rows, whether the list comes from the user, a file or a photo. \
     Keep text short: it fills the height of the tape, so fewer words print larger. \
+    The app keeps every set. "Print my drawer labels again" means list_labels, then kept. \
+    When the user wants labels to look over or finish themselves, use save_labels. \
     If a print fails after labels were sent, ask the user what came out before printing again.
     """
 
@@ -163,6 +165,7 @@ enum Tools {
         "csv": prop("string", "Rows as CSV text with a header line."),
         "sequence": object(["start": prop("string", "First number. Leading zeros set the width, e.g. 001."), "count": prop("integer", "How many"), "step": prop("integer", "Default 1")], required: ["start", "count"])
             .merging(["description": "Numbered labels through the {{n}} field."]) { a, _ in a },
+        "kept": prop("string", "Name of labels kept in the app, as list_labels shows it."),
         "copies": prop("integer", "Copies of the whole set. Default 1."),
         "tape_mm": prop("integer", "Tape width to design for. Printing is refused if other tape is loaded. Default: whatever is loaded.", ["enum": Tape.widths]),
     ]
@@ -185,6 +188,10 @@ enum Tools {
              object(["job_id": prop("integer", "Job number"), "wait_seconds": prop("number", "Wait up to this long for it to finish. Default 0.")]), readOnly: true),
         tool("cancel_print", "Stop a print job", "Stops a job. A label that was already sent still comes out.", object(["job_id": prop("integer", "Job number")], required: ["job_id"]), readOnly: false),
         tool("feed_tape", "Feed tape", "Feeds a short piece of blank tape, and cuts it unless cut is false. If a label is being held in the printer, cuts it and lets it out instead.", object(["cut": prop("boolean", "Default true")]), readOnly: false),
+        tool("list_labels", "List kept labels", "The user's own label sets, kept in the app: made in its window, printed, or saved by an AI tool. Newest first. Print one again with kept.",
+             object(["search": prop("string", "Only sets with these words.")]), readOnly: true),
+        tool("save_labels", "Save labels", "Puts labels in the app's list without printing, so the user can look, change and print them. Never replaces other labels.",
+             object(request.filter { !["kept", "tape_mm", "copies", "cut", "lead"].contains($0.key) }.merging(["name": prop("string", "Name for the set. Leave out to name it after its labels.")]) { a, _ in a }), readOnly: false),
         tool("list_templates", "List templates", "Ready-made designs and the user's saved ones, with the fields each one needs.", object([:]), readOnly: true),
         tool("save_template", "Save template", "Saves a design for reuse. Put {{field}} where values change. Replaces a template with the same name.",
              object(["name": prop("string", "Template name"), "design": label], required: ["name", "design"]), readOnly: false, destructive: true),
@@ -222,6 +229,7 @@ enum Tools {
             return content(lines.joined(separator: "\n"), png: PreviewSheet.png(shown))
         case "print_labels":
             var r = ServiceRequest(.print); r.job = try job(); r.waitSeconds = wait ?? 50
+            r.sets = try decode(JobRequest.self, args).sets()
             let j = try ServiceClient.send(r).job
             if j?.state == .failed { throw LabelError(j?.message ?? "Printing failed.") }
             return content(describe(j!))
@@ -238,6 +246,21 @@ enum Tools {
         case "feed_tape":
             var r = ServiceRequest(.feed); r.cut = args["cut"] as? Bool ?? true
             return content("Done. " + describe(try ServiceClient.send(r)))
+        case "list_labels":
+            return content(listKept(args["search"] as? String))
+        case "save_labels":
+            _ = try PrintPlan(job(), tapeMm: 24, continuing: false)
+            let sets = try decode(JobRequest.self, args).sets(), library = LabelLibrary()
+            let name = (args["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let made = try sets.enumerated().map { i, s in
+                var c = Kept.Content(s)
+                c.design = library.adoptingPictures(c.design)
+                let k = Kept(name: name.flatMap { $0.isEmpty ? nil : i == 0 ? String($0.prefix(100)) : "\($0.prefix(96)) \(i + 1)" }, content: c)
+                try library.save(k)
+                return k
+            }
+            let hasWiFi = sets.contains(where: \.isWiFi)
+            return content("Saved in the labellink app: " + made.map(describe).joined(separator: "; ") + (hasWiFi ? ". The Wi-Fi password isn't stored; the user types it in the app." : ""))
         case "list_templates":
             let store = TemplateStore(), names = store.names()
             let ready = Starter.all().map { s in "\(s.title): fields " + s.design.fields.map { f in s.defaults[f].map { "\(f) (\($0) if left out)" } ?? f }.joined(separator: ", ") }
@@ -272,6 +295,15 @@ enum Tools {
     static func describe(_ r: ServiceReply) -> String {
         guard let s = r.status else { return "No status." }
         return "\(r.printer ?? "Printer"): \(s.error.map { "error, \($0)" } ?? s.state). Tape: \(s.tapeMm.map { "\($0) mm" } ?? "none recognised")." + (r.holding == true ? " A printed label is waiting inside." : "")
+    }
+    static func describe(_ k: Kept) -> String {
+        let t = k.content.texts, n = max(1, k.content.rows.count)
+        return "\(k.title.isEmpty ? "Labels" : k.title) (\(k.shortID)): \(n) label\(n == 1 ? "" : "s")" + (k.name == nil || t.isEmpty ? "" : ", " + t.prefix(6).joined(separator: ", ") + (t.count > 6 ? ", …" : ""))
+            + ". " + (k.printed.map { "Printed \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "Never printed") + ", changed \(k.modified.formatted(date: .abbreviated, time: .shortened))"
+    }
+    static func listKept(_ search: String?) -> String {
+        let l = LabelLibrary().load().filter { $0.deleted == nil && (search ?? "").isEmpty || $0.deleted == nil && $0.matches(search ?? "") }.sorted { $0.lastUsed > $1.lastUsed }
+        return l.isEmpty ? "No kept labels." : l.prefix(100).map(describe).joined(separator: "\n") + (l.count > 100 ? "\n… and \(l.count - 100) more; use search." : "")
     }
     static func describe(_ j: JobRecord) -> String {
         let what: String

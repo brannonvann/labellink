@@ -67,7 +67,7 @@ try:
     r = {m["id"]: m for m in map(json.loads, out.splitlines())}
     assert len(r) == 9
     assert r[1]["result"]["protocolVersion"] == "2025-06-18"
-    assert len(r[2]["result"]["tools"]) == 9
+    assert len(r[2]["result"]["tools"]) == 11
     image = r[3]["result"]["content"][1]
     assert image["mimeType"] == "image/png" and base64.b64decode(image["data"])[:4] == b"\x89PNG"
     assert "printed 1" in r[4]["result"]["content"][0]["text"]
@@ -83,6 +83,22 @@ try:
     r = {m["id"]: m["result"] for m in map(json.loads, out.splitlines())}
     assert r[1]["content"][0]["text"].startswith("3 label") and r[2]["content"][0]["text"].startswith("2 label") and r[3]["isError"], r
     assert r[4]["content"][0]["text"].startswith("2 label") and not r[5].get("isError"), r
+
+    # Kept labels: printed ones are in the list, saved ones too, and both print again by name.
+    def tool(tool_name, **a):
+        o = json.loads(run("mcp", input=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool_name, "arguments": a}}) + "\n"))["result"]
+        return o["content"][0]["text"], o.get("isError", False)
+    assert "Seven" in tool("list_labels")[0]
+    text, bad = tool("save_labels", name="Drawers", design={"elements": [{"type": "text", "text": "{{Name}}"}]}, rows=[{"Name": "Pliers"}, {"Name": "Clamps"}])
+    assert not bad and "2 labels" in text, text
+    assert "Never printed" in tool("list_labels", search="clamps")[0]
+    assert "printed 2" in tool("print_labels", kept="drawers")[0]
+    time.sleep(1)
+    kept = tool("list_labels", search="clamps")[0]
+    assert "\n" not in kept and "Printed" in kept, kept
+    assert "Drawers" in run("labels") and "2 label(s)" in run("preview", "--kept", "Drawers", "-o", png)
+    assert tool("print_labels", kept="nothing like it")[1]
+    assert os.stat(home + "/Labels").st_mode & 0o77 == 0
 
     # HTTP: needs the token, refuses foreign origins and local files.
     s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()

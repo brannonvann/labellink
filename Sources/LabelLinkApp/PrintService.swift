@@ -317,7 +317,9 @@ import SwiftUI
             case .status: _ = try await refresh()
             case .print:
                 guard let job = r.job else { throw LabelError("There is no job in the request.") }
-                out.job = await finish(try submit(job), r.waitSeconds)
+                let id = try submit(job)
+                Library.shared.addPrinted(r.sets ?? Recent.sets(from: job.labels))
+                out.job = await finish(id, r.waitSeconds)
             case .job:
                 guard let id = r.id, job(id) != nil else { throw LabelError("There is no such job.") }
                 out.job = await finish(id, r.waitSeconds)

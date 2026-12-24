@@ -44,6 +44,17 @@ You don't need to pair the printer first. The tape width is read from the cartri
 
 To make labels from text in another app, select it, right-click and choose **Services → Make Labels**. Each line becomes a label. **Tab** goes to the next label, and **Return** makes a second line.
 
+## Your labels stay
+
+Every set is kept from the first letter you type, with nothing to save. The list on the left shows them all as pictures, newest first. Click one to carry on where you were, or **New** to start another.
+
+- Point at a set to pin or delete it. A deleted one stays under **Deleted** for 30 days. Click the name of the open set to change it.
+- The clock at the top right brings back how a set was when you printed it, or before a bigger change.
+- **File → Save** (⌘S) also puts a set in a file, in any folder, to share or back up. The file changes only when you save again. If it's moved, labellink still finds it; if it's deleted, the set is still in the list.
+- What AI tools and shortcuts print is in the same list.
+
+The list is stored in `~/Library/Application Support/labellink/Labels`, on your Mac only. Wi-Fi passwords are never written there, so after a restart you type the password again.
+
 ## Shortcuts and Siri
 
 The Shortcuts app has two labellink actions: **Print Label** and **Print Label Set**. With Siri, say "Print a label with labellink" or "Print a Food label with labellink", and Siri asks what it should say. Your own shortcut can have any name you like.
@@ -117,6 +128,7 @@ The tools explain themselves. The [skill](skills/labellink/SKILL.md) adds know-h
 | `print_labels` | prints texts, designed labels, a set such as `Bin 1-20`, an Excel or text file, or a template filled from rows |
 | `print_job`, `cancel_print` | follow or stop a job |
 | `feed_tape` | feed, with or without a cut |
+| `list_labels`, `save_labels` | the sets kept in the app: find one to print again, or add one without printing |
 | `list_templates`, `save_template`, `delete_template` | saved designs |
 
 ## Troubleshooting
