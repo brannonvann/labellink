@@ -40,6 +40,20 @@ struct LabelRow: Identifiable, Equatable {
     /// Waiting for Apple Intelligence.
     @Published var isThinking = false
 
+    /// Cables to choose by picture, with their thickness in mm.
+    static let cables: [(name: String, mm: Double)] = [("Charger", 4), ("Network", 6), ("Power", 8), ("Extension", 10)]
+    /// How thick this row's cable is.
+    func cable(_ r: LabelRow) -> Double {
+        r.values[LabelSpec.cableKey].flatMap(Double.init) ?? design.cableMm ?? design.flagWrapMm.map { max(1, ($0 - 3) / .pi) } ?? LabelSpec.defaultCableMm
+    }
+    func setCable(_ mm: Double) {
+        if let i = rows.firstIndex(where: { $0.id == row.id }) { rows[i].values[LabelSpec.cableKey] = mm.formatted(.number.grouping(.never).locale(Locale(identifier: "en_US_POSIX"))) }
+    }
+    private var ownSize: Set<String> { design.mount?.isForCables == true ? [LabelSpec.cableKey] : [] }
+    private func sized(_ values: [String: String], _ r: LabelRow) -> [String: String] {
+        values.merging(r.values.filter { ownSize.contains($0.key) }) { a, _ in a }
+    }
+
     var row: LabelRow { rows.first { $0.id == current } ?? rows[0] }
 
     /// What the text parts typed in this row add up to, for suggestions.
@@ -88,7 +102,7 @@ struct LabelRow: Identifiable, Equatable {
     }
 
     var asRecent: Recent {
-        let names = Set(fields)
+        let names = Set(fields).union(ownSize)
         return Recent(design: design, rows: usedRows.map { .init(values: $0.values.filter { names.contains($0.key) }, copies: $0.copies) })
     }
     private func saveDraft() {
@@ -235,7 +249,8 @@ struct LabelRow: Identifiable, Equatable {
         } catch { message = error.localizedDescription; return nil }
     }
 
-    func addRow() { let r = newRow(); rows.append(r); current = r.id }
+    /// The next cable is probably like this one.
+    func addRow() { var r = newRow(); r.values[LabelSpec.cableKey] = row.values[LabelSpec.cableKey]; rows.append(r); current = r.id }
 
     /// Dropped or chosen files. A picture could be for the label or a list to read, so that is asked.
     func drop(_ urls: [URL]) -> Bool {
@@ -306,7 +321,7 @@ struct LabelRow: Identifiable, Equatable {
             // Columns with the names of this design's fields go straight in. Otherwise start with the first column.
             let names = Dictionary(fields.map { ($0.lowercased(), $0) }, uniquingKeysWith: { a, _ in a })
             if !t.columns.contains(where: { names[$0.lowercased()] != nil }) { design = LabelSpec([.text("{{\(t.columns[0])}}")]) }
-            columns = t.columns.filter { $0.lowercased() != "copies" }.map { names[$0.lowercased()] ?? $0 }
+            columns = t.columns.filter { !["copies", LabelSpec.cableKey].contains($0.lowercased()) }.map { names[$0.lowercased()] ?? $0 }
             first = 0
             rows = t.rows.prefix(PrintJob.maxLabels).map { r in
                 var n = newRow()
@@ -322,7 +337,7 @@ struct LabelRow: Identifiable, Equatable {
 
     /// An empty row gets sample text, to show where the typing goes.
     func shown(_ row: LabelRow) throws -> LabelSpec {
-        var l = try design.filled(with: shownValues(row))
+        var l = try design.filled(with: sized(shownValues(row), row))
         l.copies = nil
         return l
     }
@@ -357,7 +372,7 @@ struct LabelRow: Identifiable, Equatable {
     }
 
     func label(_ row: LabelRow) throws -> LabelSpec {
-        var l = try design.filled(with: Dictionary(fields.map { ($0, row.values[$0] ?? "") }, uniquingKeysWith: { a, _ in a }))
+        var l = try design.filled(with: sized(Dictionary(fields.map { ($0, row.values[$0] ?? "") }, uniquingKeysWith: { a, _ in a }), row))
         l.copies = row.copies
         return l
     }

@@ -248,6 +248,48 @@ final class USBStatusTests: XCTestCase {
     }
 }
 
+final class ShapeTests: XCTestCase {
+    private func label(_ shape: LabelSpec.Shape, _ mm: Double? = nil, _ text: String = "TV") -> LabelSpec { var s = LabelSpec([.text(text)]); s.shape = shape; s.cableMm = mm; return s }
+
+    func testFlagFitsTheCableAndItsHalvesMeet() throws {
+        for mm in [4.0, 6, 10] {
+            let r = try Renderer.render(label(.flag, mm), tapeMm: 12, placement: .first(.right))
+            XCTAssertEqual(r.faces.count, 2)
+            let gap = Tape.mm(fromDots: r.faces[1].lowerBound - r.faces[0].upperBound)
+            XCTAssertEqual(gap, .pi * mm + 3, accuracy: 0.2)
+            // Folded in the middle, the two halves are the same length.
+            XCTAssertEqual(r.faces[0].lowerBound, r.bitmap.width - r.faces[1].upperBound, accuracy: 1)
+        }
+    }
+    func testWrapGoesAllTheWayRound() throws {
+        for mm in [3.0, 6, 12, 30] {
+            for p in [Placement.first(.even), .following, .strip] {
+                let r = try Renderer.render(label(.wrap, mm, "Lamp"), tapeMm: 12, placement: p)
+                XCTAssertGreaterThanOrEqual(r.lengthMm, .pi * mm + 4.8)
+                XCTAssertGreaterThanOrEqual(r.faces.count, 2)
+                XCTAssertLessThanOrEqual(r.faces.last!.upperBound, r.bitmap.width - r.leadDots)
+            }
+        }
+        XCTAssertThrowsError(try Renderer.render(label(.wrap, 6, String(repeating: "Living room ", count: 8)), tapeMm: 6))
+    }
+    func testTabHasEndsToStick() throws {
+        let r = try Renderer.render(label(.tab), tapeMm: 12)
+        XCTAssertGreaterThan(Tape.mm(fromDots: r.faces[0].lowerBound), 8)
+        XCTAssertEqual(r.faces[0].lowerBound, r.bitmap.width - r.faces[1].upperBound, accuracy: 1)
+    }
+    func testEachRowCanHaveItsOwnCable() throws {
+        var q = JobRequest(); q.template = "Cable"; q.rows = [["Text": "TV", "cable_mm": "4"], ["Text": "Lamp", "cable_mm": "10"], ["Text": "Fan"]]; q.cableMm = 8
+        XCTAssertEqual(try q.resolve().labels.map(\.cableMm), [4, 10, 8])
+        q.rows = [["Text": "TV", "cable_mm": "thick"]]; XCTAssertThrowsError(try q.resolve())
+        var t = JobRequest(); t.texts = ["TV"]; t.cableMm = 6
+        XCTAssertEqual(try t.resolve().labels[0].shape, .flag)
+        // Older designs keep their exact gap.
+        var old = LabelSpec([.text("TV")]); old.flagWrapMm = 20
+        let r = try Renderer.render(old, tapeMm: 12)
+        XCTAssertEqual(Tape.mm(fromDots: r.faces[1].lowerBound - r.faces[0].upperBound), 20, accuracy: 0.2)
+    }
+}
+
 final class LabelFileTests: XCTestCase {
     func testRoundTripAndPictures() throws {
         let dir = FileManager.default.temporaryDirectory

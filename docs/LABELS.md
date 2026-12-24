@@ -36,7 +36,7 @@ Give the labels in **one** of these ways:
 
 A blank value leaves that part out of its label. A missing one stops the job before anything prints.
 
-Options: `copies` (of the whole set), `cut` (`each`, `strip` for one strip with dashed lines to cut by hand, `end` for one strip cut once, or `none`), `density` (-5 to 5), `tape_mm` (refuse to print on any other tape), `hold` (keep the last label in the printer for the next print), `lead` (the blank before a new print: `even` ends on the first label, only on its `right`, or `cut` off). A job can hold 200 labels.
+Options: `shape` and `cable_mm` for every label that doesn't set its own (a row can have a `cable_mm` value too), `copies` (of the whole set), `cut` (`each`, `strip` for one strip with dashed lines to cut by hand, `end` for one strip cut once, or `none`), `density` (-5 to 5), `tape_mm` (refuse to print on any other tape), `hold` (keep the last label in the printer for the next print), `lead` (the blank before a new print: `even` ends on the first label, only on its `right`, or `cut` off). A job can hold 200 labels.
 
 ## A label
 
@@ -49,7 +49,9 @@ Options: `copies` (of the whole set), `cut` (`each`, `strip` for one strip with 
 | `align` | `center` | `left`, `center` or `right`, when there's room to spare |
 | `border` | `none` | `line`, `thick`, `rounded`, `double` |
 | `inverted`, `mirror`, `rotate180` | false | white on black, mirror image, upside down |
-| `flag_wrap_mm` | | cable flag: content, this much blank, content again |
+| `shape` | flat | `flag` loops round a cable and sticks to itself, with the content on both halves; `wrap` lies flat round a cable, for tight spots; `tab` folds over the edge of a page or folder |
+| `cable_mm` | 6 | thickness of the cable for a flag or wrap: phone charger about 4, network cable 6, power cord 8, extension cord 10 |
+| `flag_wrap_mm` | | exact gap in a flag, instead of `cable_mm` |
 | `copies` | 1 | copies of this label |
 
 ## Elements

@@ -4,6 +4,14 @@ All notable changes to labellink. The format follows [Keep a Changelog](https://
 
 ## [Unreleased]
 
+### Added
+- Cable flags that fit the cable: pick it by picture, and each label in a set can have its own. With a fold line and a picture of the label in place.
+- Flat wraps for cables in tight spots, and tabs that fold over a page or folder.
+- `shape` and `cable_mm` for AI tools and in label files, `--cable` and `--shape` on the command line.
+
+### Changed
+- Both ends of a flag are always the same length, so its halves meet.
+
 ## [0.2.0] - 2026-12-23
 
 ### Added

@@ -60,7 +60,6 @@ struct StylePanel: View {
                 optionalLength("Length", $doc.design.lengthMm, 50, (doc.finish == .strip ? 3 : 20)...1000)
                 DisclosureGroup("More") {
                     VStack(alignment: .leading, spacing: 10) {
-                        optionalLength("Cable flag", $doc.design.flagWrapMm, 20, 5...100)
                         number("Margin", or($doc.design.marginMm, 2), 0...50)
                         number("Gap", or($doc.design.gapMm, 2), 0...50)
                         Picker("Position", selection: or($doc.design.align, .center)) { ForEach(Element.Align.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) } }

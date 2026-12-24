@@ -41,6 +41,7 @@ struct Hero: View {
                     doc.addColumn(c); return true
                 } isTargeted: { isDropping = $0 }
                 extraFields
+                if let m = doc.design.mount { MountBar(doc: doc, shape: m, label: current) }
                 Spacer(minLength: 0)
             }.frame(maxWidth: .infinity)
         }
@@ -50,6 +51,10 @@ struct Hero: View {
             inside = 1
             withAnimation(.easeOut(duration: 1.1)) { inside = 0 }
         }
+    }
+
+    private var current: RenderedLabel? {
+        (try? doc.shown(row)).flatMap { try? RenderCache.render($0, service.tapeMm, placement).get() }
     }
 
     // MARK: Tape
@@ -73,7 +78,7 @@ struct Hero: View {
     static func size(_ l: RenderedLabel, _ room: Double, _ tall: Double, _ trueSize: Bool) -> CGSize {
         let height = Tape.fullDots(l.tapeMm), width = Double(l.bitmap.width)
         let real = pointsPerMm * 25.4 / Tape.dpi
-        let fit = min(min(150, max(70, tall - 100)) / height, max(120, room) / width)
+        let fit = min(min(150, max(70, tall - (l.faces.isEmpty ? 100 : 170))) / height, max(120, room) / width)
         let k = trueSize ? min(real, max(120, room) / width) : fit
         return CGSize(width: width * k, height: height * k)
     }
@@ -211,7 +216,7 @@ struct PrinterBody: View {
 extension Document {
     /// Plain text parts are typed on the tape itself. Turned or reversed ones are typed below it.
     func isTypedOnTape(_ e: Element) -> Bool {
-        e.type == .text && e.field != nil && (e.rotate ?? 0) % 360 == 0 && e.inverted != true
+        e.type == .text && design.mount != .wrap && e.field != nil && (e.rotate ?? 0) % 360 == 0 && e.inverted != true
             && design.inverted != true && design.mirror != true && design.rotate180 != true
     }
     func value(_ field: String, _ row: LabelRow) -> Binding<String> {

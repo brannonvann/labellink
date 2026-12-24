@@ -53,10 +53,16 @@ import SwiftUI
         let state = ProcessInfo.processInfo.environment["LABELLINK_SCREENSHOT_STATE"] ?? "several"
         let doc = Document(), service = PrintService.shared
         func rows(_ texts: [String]) { doc.rows = texts.map { LabelRow(values: ["Text": $0]) } }
+        func open(_ title: String) { doc.open(Starter.all().first { $0.title == title }!) }
         switch state {
         case "first": break
+        case "flag", "wrap":
+            open("Cable")
+            if state == "wrap" { doc.design.shape = .wrap }
+            doc.rows = [("TV", "6"), ("Lamp", "10"), ("Phone", "4")].map { LabelRow(values: ["Text": $0, "cable_mm": $1]) }
+        case "tab": open("Tab"); rows(["Taxes", "Car"])
         case "typing": rows(["Freezer 1-20"])
-        case "set": doc.open(Starter.all()[2]); doc.rows = (110...121).map { LabelRow(values: ["Text": "\($0)"]) }
+        case "set": open("Numbered"); doc.rows = (110...121).map { LabelRow(values: ["Text": "\($0)"]) }
         case "stopped":
             rows(["Salt", "Pepper", "Thyme", "Basil", "Cumin"])
             _ = try? service.submit(doc.job())
@@ -71,7 +77,7 @@ import SwiftUI
             doc.fill(try! Imported(text: "Item\tShelf\tCode\nM4 bolts\tA1\tBIN-01\nM5 nuts\tA2\tBIN-02\nWashers\tB1\tBIN-03\nSprings\tB2\tBIN-04"))
             doc.design = LabelSpec([.qr("{{Code}}"), .text("{{Item}}", bold: true)])
         case "bin", "wifi":
-            doc.open(Starter.all()[state == "bin" ? 1 : 5])
+            open(state == "bin" ? "Bin" : "Wi-Fi")
             if state == "bin" { doc.rows = [("Cables", "BIN-01"), ("M4 bolts", "BIN-02")].map { LabelRow(values: ["Text": $0, "QR code": $1]) }; doc.remember() }
         case "strip": rows(["R1", "R2", "C1", "C2"]); doc.finish = .strip
         case "held":

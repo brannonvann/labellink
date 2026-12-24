@@ -41,7 +41,7 @@ struct MainView: View {
                 tools.padding(.top, 14).padding(.horizontal, 20)
                 if !doc.columns.isEmpty { columnChips.padding(.top, 12) }
                 Hero(doc: doc, service: service, continuing: continuing, trueSize: trueSize, prints: prints, showStyle: $showStyle)
-                    .frame(minHeight: 268, maxHeight: doc.rows.count > 1 ? 300 : .infinity)
+                    .frame(minHeight: heroHeight, maxHeight: doc.rows.count > 1 ? heroHeight + 32 : .infinity)
                 suggestions.frame(height: 44)
                 SetView(doc: doc, tapeMm: service.tapeMm, continuing: continuing)
                     .frame(minHeight: 70, maxHeight: doc.rows.count > 1 ? .infinity : 90)
@@ -69,6 +69,9 @@ struct MainView: View {
             Button("Cancel", role: .cancel) {}
         }
     }
+
+    /// Room for the pictures under a cable label, and for the text of a wrap, which isn't typed on the tape.
+    private var heroHeight: Double { doc.design.mount == nil ? 268 : doc.design.mount == .wrap ? 350 : 300 }
 
     private var backdrop: some View {
         let colors: [Color] = scheme == .dark

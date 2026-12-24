@@ -79,9 +79,10 @@ try:
     lst_file = home + "/spices.txt"
     open(lst_file, "w").write("Salt\nPepper\n")
     def call(i, **a): return {"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {"name": "preview_labels", "arguments": a}}
-    out = run("mcp", input="".join(json.dumps(m) + "\n" for m in [call(1, range="Bin 1-3", template="Numbered"), call(2, file=lst_file), call(3, range="nonsense")]))
+    out = run("mcp", input="".join(json.dumps(m) + "\n" for m in [call(1, range="Bin 1-3", template="Numbered"), call(2, file=lst_file), call(3, range="nonsense"), call(4, texts=["TV", "Lamp"], cable_mm=6), call(5, texts=["TV"], shape="wrap", cable_mm=4)]))
     r = {m["id"]: m["result"] for m in map(json.loads, out.splitlines())}
     assert r[1]["content"][0]["text"].startswith("3 label") and r[2]["content"][0]["text"].startswith("2 label") and r[3]["isError"], r
+    assert r[4]["content"][0]["text"].startswith("2 label") and not r[5].get("isError"), r
 
     # HTTP: needs the token, refuses foreign origins and local files.
     s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()

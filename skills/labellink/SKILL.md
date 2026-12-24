@@ -21,7 +21,7 @@ labellink prints on real tape from a Mac. The tools are `printer_status`, `previ
 | a few plain labels | `texts: ["Kitchen", "Garage"]` |
 | a numbered or lettered set | `range: "Bin 1-20"`, also `001-020`, `A1-C4`, `Shelf A-F`, `Mon-Fri`, `Jan-Dec` |
 | the same set with matching QR codes | `range` and `template: "Numbered"` |
-| something common | `template` with `rows`; `list_templates` shows the ready-made designs (Bin, Cable, Folder, Wi-Fi, Food, Barcode, Warning) and saved ones |
+| something common | `template` with `rows`; `list_templates` shows the ready-made designs (Bin, Cable, Folder, Tab, Wi-Fi, Food, Barcode, Warning) and saved ones |
 | labels from a spreadsheet or list on the Mac | `file` with its path; for a table add a `design` with `{{Column name}}` fields |
 | labels from a photo or a pasted list | read it yourself, then `texts`, or `rows` with a design |
 | their own look | `design` with `{{fields}}` and `rows`, or `labels` when each one differs |
@@ -33,7 +33,8 @@ To continue a set, start after the last number: after 110-115 comes `116-121`.
 - Text fills the tape height, so **fewer words print larger**. One to three words is best. Put details on a second line with `\n`, or in a `stack` with a smaller part.
 - Keep QR codes short. A long link makes tiny dots; the preview warns when a code may not scan.
 - Use a `border`, bold text or a solid symbol such as ⚠ for things that must stand out. Emoji become dots, so symbols look sharper.
-- For a cable, `flag_wrap_mm: 20` prints the text twice with room to wrap between.
+- For a cable, send `cable_mm` with its thickness: phone charger 4, network cable 6, power cord 8, extension cord 10. That makes a **flag**: it loops round the cable and sticks to itself, so the plugs can stay on. For cables of different sizes, use `template: "Cable"` and `rows` with a `cable_mm` in each. Offer two copies, one for each end.
+- `shape: "wrap"` lies flat round the cable, for tight spots. It can come off a cable that bends a lot, so prefer a flag. `shape: "tab"` folds over the edge of a page or folder.
 - Offer `save_template` when they'll want the same design again.
 
 ## Saving tape

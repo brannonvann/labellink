@@ -13,7 +13,8 @@
 - **Carry on after a stop.** If the tape runs out or the cover opens, click the label that comes next and the rest prints. If the printer is off, the print waits until you switch it on.
 - **Share a set.** Send labels to someone as one file, pictures included.
 - **Undo anything,** and find your labels where you left them.
-- **More than text.** QR codes, eight barcode types, pictures, emoji, borders, sideways text, white on black, mirrored text and cable flags.
+- **More than text.** QR codes, eight barcode types, pictures, emoji, borders, sideways text, white on black and mirrored text.
+- **For cables and pages.** Flags that loop round a cable with the plugs still on, sized by picking a cable by picture. Flat wraps for tight spots, and tabs that fold over a page.
 - **For AI, Siri and scripts.** An MCP server and a skill for Claude, ChatGPT and others, actions for Shortcuts and Siri, and a command line tool.
 
 Everything stays on your computer. No account and no cloud.
@@ -76,7 +77,7 @@ labellink print "Kitchen" "Garage" "Attic"               # three labels, one job
 labellink print "Box 42\nCables" --qr BOX-42 --border rounded
 labellink print "Bin {{n}}" --sequence 001:20            # Bin 001 to Bin 020
 labellink print "{{name}}" --qr "{{url}}" --csv boxes.csv
-labellink print "eth0" --flag 20                         # cable flag, 20 mm around the cable
+labellink print "eth0" --cable 6                         # flag for a cable 6 mm thick
 labellink preview "Kitchen" -o kitchen.png               # look first, uses no tape
 ```
 

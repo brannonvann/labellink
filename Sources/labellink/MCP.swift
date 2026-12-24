@@ -127,6 +127,9 @@ enum Tools {
         ] as JSON,
     ]
 
+    private static let shape = prop("string", "How it goes on. flag: loops round a cable and sticks to itself, content on both halves; works with the plugs on. wrap: flat round a cable, for tight spots. tab: folds over the edge of a page or folder. Leave out for a flat label.", ["enum": LabelSpec.Shape.allCases.map(\.rawValue)])
+    private static let cable = prop("number", "Cable thickness in mm, for a flag or wrap. Sets the gap. Phone charger about 4, network cable 6 (default), power cord 8, extension cord 10.", ["minimum": 1, "maximum": 60])
+
     private static let label: JSON = [
         "type": "object", "required": ["elements"], "additionalProperties": false,
         "properties": [
@@ -140,12 +143,14 @@ enum Tools {
             "inverted": prop("boolean", "White on black"),
             "mirror": prop("boolean", "Mirror image, for transfer tape or the inside of a window."),
             "rotate180": prop("boolean", "Upside down"),
-            "flag_wrap_mm": prop("number", "Cable flag: prints the content twice with this much blank tape between to go round the cable."),
+            "shape": shape, "cable_mm": cable,
+            "flag_wrap_mm": prop("number", "Exact blank between the halves of a flag, instead of cable_mm."),
             "copies": prop("integer", "Copies of this label. Default 1.", ["minimum": 1, "maximum": PrintJob.maxLabels]),
         ] as JSON,
     ]
 
     private static let request: JSON = [
+        "shape": shape, "cable_mm": cable,
         "cut": prop("string", "each: cut after every label (default; shortest label 20 mm). strip: one strip with dashed lines for scissors, for labels under 20 mm. end: one strip, cut once. none: no cut.", ["enum": CutMode.allCases.map(\.rawValue)]),
         "lead": prop("string", "Every new print starts with 9 mm of blank tape. even: part of the first label, same blank at both ends (default). right: only at its right end, least tape. cut: cut off as a loose piece.", ["enum": Lead.allCases.map(\.rawValue)]),
         "texts": ["type": "array", "items": ["type": "string"], "description": "Simplest form: one text label per entry."] as JSON,
@@ -154,7 +159,7 @@ enum Tools {
         "file": prop("string", "Path of an Excel (.xlsx), CSV, text or labellink (.labels) file on the Mac. A list gives one label per line. A table needs a template or design with fields named after its columns."),
         "template": prop("string", "Name of a saved template or ready-made design to fill in. See list_templates."),
         "design": label.merging(["description": "A design whose text or data contains {{field}} placeholders, filled from rows, csv, sequence, range or file."]) { a, _ in a },
-        "rows": ["type": "array", "items": ["type": "object", "additionalProperties": ["type": "string"]], "description": "One label per row: field name to value. A blank value drops that part of the label."] as JSON,
+        "rows": ["type": "array", "items": ["type": "object", "additionalProperties": ["type": "string"]], "description": "One label per row: field name to value. A blank value drops that part of the label. cable_mm sets the cable thickness of one row."] as JSON,
         "csv": prop("string", "Rows as CSV text with a header line."),
         "sequence": object(["start": prop("string", "First number. Leading zeros set the width, e.g. 001."), "count": prop("integer", "How many"), "step": prop("integer", "Default 1")], required: ["start", "count"])
             .merging(["description": "Numbered labels through the {{n}} field."]) { a, _ in a },

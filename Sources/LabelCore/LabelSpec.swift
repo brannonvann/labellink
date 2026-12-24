@@ -89,8 +89,34 @@ public struct LabelSpec: Codable, Hashable, Sendable {
     /// Mirror image, for transfer or window tape.
     public var mirror: Bool?
     public var rotate180: Bool?
-    /// Cable flag: prints the content twice with this much blank tape between to wrap the cable.
+    /// How the label goes on something round or thin. Without it, the label lies flat.
+    public enum Shape: String, Codable, CaseIterable, Sendable {
+        /// Round a cable, stuck to itself: the content on both halves, and a gap for the cable.
+        case flag
+        /// Flat round a cable: the content along the cable, again and again.
+        case wrap
+        /// Over the edge of a page or folder: the content on both sides, and ends that stick.
+        case tab
+        public var isForCables: Bool { self != .tab }
+    }
+    public var shape: Shape?
+    /// Thickness of the cable for a flag or a wrap (default 6). A row can set its own with a value named `cable_mm`.
+    public var cableMm: Double?
+    /// Exact blank for the cable in a flag, instead of one worked out from `cableMm`.
     public var flagWrapMm: Double?
+
+    public static let cableKey = "cable_mm"
+    public static let defaultCableMm = 6.0
+    /// The shape, also for older designs that only have a gap.
+    public var mount: Shape? { shape ?? (flagWrapMm == nil ? nil : .flag) }
+    /// The tape between the halves of a flag: once round the cable, and a little room to pinch it shut.
+    var foldMm: Double {
+        switch mount {
+        case .flag: flagWrapMm ?? .pi * (cableMm ?? Self.defaultCableMm) + 3
+        case .tab: 3
+        case .wrap, nil: 0
+        }
+    }
     public var copies: Int?
 
     public init(_ elements: [Element]) { self.elements = elements }
@@ -117,6 +143,10 @@ public struct LabelSpec: Codable, Hashable, Sendable {
     public func filled(with values: [String: String]) throws -> LabelSpec {
         let byName = Dictionary(values.map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: { a, _ in a })
         var out = self
+        if mount?.isForCables == true, let v = byName[Self.cableKey], !v.isEmpty {
+            guard let mm = Double(v) else { throw LabelError("\(Self.cableKey) must be a number, not \"\(v)\".") }
+            (out.cableMm, out.flagWrapMm) = (mm, nil)
+        }
         out.elements = try elements.map {
             try $0.mapStrings { s in
                 let isWiFi = s.hasPrefix("WIFI:")

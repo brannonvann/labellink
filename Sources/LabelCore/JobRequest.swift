@@ -25,6 +25,9 @@ public struct JobRequest: Codable, Sendable {
     public var sequence: Sequence?
     /// Copies of the whole set, multiplied with each label's own copies.
     public var copies: Int?
+    /// For every label that doesn't say itself. A thickness alone means a flag.
+    public var shape: LabelSpec.Shape?
+    public var cableMm: Double?
     public var cut: CutMode?
     public var density: Int?
     public var tapeMm: Int?
@@ -82,6 +85,10 @@ public struct JobRequest: Codable, Sendable {
             throw LabelError("rows, csv and sequence need a template or design to fill in.")
         }
         for l in out where !l.fields.isEmpty { throw LabelError("A label still has an unfilled field: {{\(l.fields[0])}}.") }
+        for i in out.indices where shape != nil || cableMm != nil {
+            if out[i].mount == nil { out[i].shape = shape ?? .flag }
+            if let cableMm, out[i].cableMm == nil, out[i].flagWrapMm == nil { out[i].cableMm = cableMm }
+        }
         var job = PrintJob(labels: out, cut: cut, density: density, tapeMm: tapeMm)
         job.rawCut = rawCut; job.lead = lead; job.hold = hold
         if let copies {

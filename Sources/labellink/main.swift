@@ -29,7 +29,9 @@ Options for print and preview
   --image FILE         add a picture (--dither for photos)
   --font NAME  --bold  --italic  --size MM  --align left|center|right
   --border line|thick|rounded|double   --inverted   --mirror
-  --length MM  --margin MM  --flag MM (cable flag with MM of wrap)
+  --length MM  --margin MM  --flag MM (cable flag with an exact gap)
+  --cable MM           cable flag for a cable this thick: text on both halves, gap to fit
+  --shape flag|wrap|tab  round a cable, flat round a cable, or over the edge of a page
   --csv FILE           one label per row; {{column}} in TEXT is filled in
   --set name=value     value for a {{name}} field (repeatable)
   --range "A1-C4"      a set: "Bin 1-20", "Shelf A-F", "Mon-Fri"
@@ -44,7 +46,7 @@ Options for print and preview
 struct Arguments {
     var words: [String] = [], options: [String: [String]] = [:]
     static let flags: Set<String> = ["bold", "italic", "inverted", "mirror", "dither", "no-cut", "http", "help", "json", "hold"]
-    static let valued: Set<String> = ["qr", "barcode", "type", "image", "font", "size", "align", "border", "length", "margin", "flag", "csv", "set", "range", "import",
+    static let valued: Set<String> = ["qr", "barcode", "type", "image", "font", "size", "align", "border", "length", "margin", "flag", "cable", "shape", "csv", "set", "range", "import",
                                       "sequence", "copies", "cut", "density", "tape", "template", "file", "lead", "o", "port", "allow-origin"]
     init(_ a: [String]) throws {
         var i = 0, plain = false
@@ -124,6 +126,7 @@ func jobFromArguments(_ a: Arguments) throws -> PrintJob {
         }
     }
     if a.has("hold") { r.hold = true }; if let v = try a.choice("lead", Lead.self) { r.lead = v }
+    r.cableMm = try a.double("cable"); r.shape = try a.choice("shape", LabelSpec.Shape.self)
     if let v = try a.int("copies") { r.copies = v }
     if let v = try a.choice("cut", CutMode.self) { r.cut = v }
     if let v = try a.int("density") { r.density = v }

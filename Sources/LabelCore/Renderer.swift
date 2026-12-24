@@ -12,6 +12,8 @@ public struct RenderedLabel: Sendable {
     public var leadDots = 0
     /// Where each part sits, by its index in the label. A cable flag has every part twice.
     public var parts: [Part] = []
+    /// The columns of each copy of the content on a flag, wrap or tab.
+    public var faces: [Range<Int>] = []
     public struct Part: Hashable, Sendable {
         public var index: Int, x: Int, width: Int
         /// Font size in dots, for plain text parts.
@@ -65,17 +67,22 @@ public enum Renderer {
                           ("min_length_mm", spec.minLengthMm), ("flag_wrap_mm", spec.flagWrapMm)] {
             if let v, !(0...maxLengthMm).contains(v) { throw LabelError("\(name) must be between 0 and \(Int(maxLengthMm)).") }
         }
+        if let c = spec.cableMm, !(1...60).contains(c) { throw LabelError("cable_mm must be between 1 and 60.") }
+        if spec.mount == .wrap { return try wrap(spec, tapeMm: tapeMm, height: height, placement: placement) }
         let shortest = placement == .strip ? 3 : minLengthMm
         let fixed = spec.lengthMm.map { max($0, shortest) }
 
         let border = spec.border ?? .none
         let inset = [.none: 0, .line: 5, .thick: 8, .rounded: 6, .double: 9][border]!
-        let margin = Tape.dots(fromMm: spec.marginMm ?? 2)
+        let mount = spec.mount
+        // The ends of a tab are what sticks to the page.
+        let margin = Tape.dots(fromMm: spec.marginMm ?? (mount == .tab ? 9 : 2))
         var left = margin, right = margin, leadDots = 0
         if case .first(let lead) = placement, lead != .cut {
             leadDots = Tape.leadDots
             right = max(margin, leadDots)
-            if lead == .even { left = right }
+            // Both halves of a folded label have to meet, so its ends are always even.
+            if lead == .even || mount != nil { left = right }
         }
         let gap = Tape.dots(fromMm: spec.gapMm ?? 2)
         // With a border, content also needs side room inside the frame.
@@ -83,8 +90,8 @@ public enum Renderer {
         let innerHeight = height - 2 * inset
         guard innerHeight >= 12 else { throw LabelError("That border leaves no room on \(tapeMm) mm tape.") }
 
-        let sections = spec.flagWrapMm == nil ? 1 : 2
-        let wrap = Tape.dots(fromMm: spec.flagWrapMm ?? 0)
+        let sections = mount == nil ? 1 : 2
+        let wrap = Tape.dots(fromMm: spec.foldMm)
         var ctx = Context()
 
         func build(_ shrink: Double) throws -> Measured {
@@ -98,7 +105,7 @@ public enum Renderer {
         if let lengthMm = fixed {
             func available() -> Int { (Tape.dots(fromMm: lengthMm) - left - right - (sections - 1) * wrap) / sections }
             // Rather than shrink the text, give up the even ends.
-            if available() < sectionWidth { left = margin }
+            if available() < sectionWidth, mount == nil { left = margin }
             sectionWidth = available()
             let room = sectionWidth - 2 * sideInset
             if content.width > room {
@@ -142,15 +149,57 @@ public enum Renderer {
         let start = (spec.rotate180 == true) != (spec.mirror == true) ? right : left
         var out = Bitmap(width: total, height: height)
         for i in 0..<sections { out.draw(section, x: start + i * (sectionWidth + wrap), y: 0) }
+        var faces: [Range<Int>] = []
+        if sections == 2 { for x in [start, start + sectionWidth + wrap] { faces.append(x..<(x + sectionWidth)) } }
+        // A fine line where it folds, to line up on the cable or the edge.
+        if sections == 2, wrap >= 7 { for y in 0..<height where y % 8 < 3 { out[start + sectionWidth + wrap / 2, y] = true } }
         var parts: [RenderedLabel.Part] = []
         for i in 0..<sections {
             var x = start + i * (sectionWidth + wrap) + sideInset + dx
             for (n, (w, size)) in zip(measured.widths, measured.textSizes).enumerated() { parts.append(.init(index: n, x: x, width: w, textSize: size)); x += w + gap }
         }
-        if (spec.rotate180 == true) != (spec.mirror == true) { for i in parts.indices { parts[i].x = total - parts[i].x - parts[i].width } }
+        if (spec.rotate180 == true) != (spec.mirror == true) {
+            for i in parts.indices { parts[i].x = total - parts[i].x - parts[i].width }
+            faces = faces.map { (total - $0.upperBound)..<(total - $0.lowerBound) }
+        }
         if spec.rotate180 == true { out = out.rotated(quarterTurns: 2) }
         if spec.mirror == true { out = out.mirrored() }
-        return RenderedLabel(bitmap: out, tapeMm: tapeMm, warnings: ctx.warnings, leadDots: leadDots, parts: parts)
+        return RenderedLabel(bitmap: out, tapeMm: tapeMm, warnings: ctx.warnings, leadDots: leadDots, parts: parts, faces: faces)
+    }
+
+    /// Reads along the cable, and repeats round it so some of it always shows. The blank end goes on top and holds it shut.
+    private static func wrap(_ spec: LabelSpec, tapeMm: Int, height: Int, placement: Placement) throws -> RenderedLabel {
+        guard spec.border ?? .none == .none else { throw LabelError("A wrap can't have a border.") }
+        let round = Tape.dots(fromMm: .pi * (spec.cableMm ?? LabelSpec.defaultCableMm)), gap = Tape.dots(fromMm: spec.gapMm ?? 1.5)
+        var ctx = Context(), content: Bitmap?
+        // The largest that fits across the tape, and shows at least twice on the way round.
+        var lo = 10, hi = max(10, min(height, round / 2 - gap))
+        while lo <= hi {
+            let h = (lo + hi) / 2
+            ctx.warnings = []
+            let b = try measuredRow(spec.elements, height: h, gap: gap, &ctx).bitmap
+            if b.width <= height { content = b; lo = h + 1 } else { hi = h - 1 }
+        }
+        guard let content else { throw LabelError("That's too long to go along \(tapeMm) mm tape. Use fewer words or two lines.") }
+        if content.isBlank { throw LabelError("Nothing would be printed: the label content is blank.") }
+        let turned = content.rotated(quarterTurns: 1), pitch = turned.width + gap
+        var end = Tape.dots(fromMm: spec.marginMm ?? 5), leadDots = 0
+        if case .first(let lead) = placement, lead != .cut { leadDots = Tape.leadDots; end = max(end, leadDots) }
+        let left = Tape.dots(fromMm: 1), times = max(2, Int((Double(round) / Double(pitch)).rounded(.up)))
+        let shortest = Tape.dots(fromMm: placement == .strip ? 3 : minLengthMm)
+        let total = max(left + times * pitch - gap + end, round + Tape.dots(fromMm: 5), shortest, Tape.dots(fromMm: spec.lengthMm ?? 0), Tape.dots(fromMm: spec.minLengthMm ?? 0))
+        guard Tape.mm(fromDots: total) <= maxLengthMm + 0.1 else { throw LabelError("The label would be longer than \(Int(maxLengthMm)) mm.") }
+        var out = Bitmap(width: total, height: height)
+        let isTurned = (spec.rotate180 == true) != (spec.mirror == true)
+        // Turned round, the blank end still comes out last.
+        let start = isTurned ? total - left - (times * pitch - gap) : left
+        for i in 0..<times { out.draw(turned, x: start + i * pitch, y: (height - turned.height) / 2) }
+        if spec.inverted == true { out = out.inverted() }
+        if spec.rotate180 == true { out = out.rotated(quarterTurns: 2) }
+        if spec.mirror == true { out = out.mirrored() }
+        if content.height < Tape.dots(fromMm: 1.6) { ctx.warnings.append("The text is very small. Fewer words print larger.") }
+        let faces: [Range<Int>] = (0..<times).map { let x = left + $0 * pitch; return x..<(x + turned.width) }
+        return RenderedLabel(bitmap: out, tapeMm: tapeMm, warnings: ctx.warnings, leadDots: leadDots, parts: faces.map { .init(index: 0, x: $0.lowerBound, width: $0.count) }, faces: faces)
     }
 
     static func fmt(_ v: Double) -> String { v == v.rounded() ? String(Int(v)) : String(format: "%.1f", v) }
