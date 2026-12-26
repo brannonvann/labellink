@@ -1,7 +1,7 @@
 import Foundation
 import LabelCore
 
-let version = "0.2.0"
+let version = "0.3.0"
 
 func fail(_ m: String) -> Never { FileHandle.standardError.write(Data("labellink: \(m)\n".utf8)); exit(1) }
 

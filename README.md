@@ -1,23 +1,30 @@
 # labellink
 
-**Print on an Epson LabelWorks LW-600P from your Mac, over Bluetooth or USB: many labels at once, with a live preview, and an MCP server so AI can make labels for you.**
+**A free Mac app for the Epson LabelWorks LW-600P. Print many labels at once, over Bluetooth or USB.**
 
-![labellink window](docs/window.png)
+[Download](https://github.com/brannonvann/labellink/releases/latest) · [Install](#quick-start) · [Use with AI](#use-it-with-ai-mcp)
 
-- **Cable or no cable.** labellink uses USB when the printer is plugged in and Bluetooth when it isn't. The printer in the window shows which one, and the tape inside.
-- **Type on the tape.** The label in the window is the label that comes out, blank ends included. Click a part to change it, drag it to move it.
-- **Sets that make themselves.** Type `Bin 1-20`, `A1-C4`, `Shelf A-F` or `Mon-Fri` and get all of them. After 110 to 115, the next set is one click away.
-- **Drop anything in.** An Excel or CSV file, a text list, or a photo of a handwritten list. Put a table's columns on the label with a click.
-- **Ask for labels.** On Macs with Apple Intelligence, type "my spice rack" to get a set, or "in Spanish" to change one. It runs on your Mac. Without it, everything else works the same.
-- **Start from a picture.** Drawers, jars, bins, cables, folders, Wi-Fi codes, food dates, name tags, signs and more. What you printed lately is one click away.
-- **Carry on after a stop.** If the tape runs out or the cover opens, click the label that comes next and the rest prints. If the printer is off, the print waits until you switch it on.
-- **Share a set.** Send labels to someone as one file, pictures included.
-- **Undo anything,** and find your labels where you left them.
-- **More than text.** QR codes, eight barcode types, pictures, emoji, borders, sideways text, white on black and mirrored text.
-- **For cables and pages.** The solid line shows where to fold; dashed lines are for scissors. Flags that loop round a cable with the plugs still on, sized by picking a cable by picture. Flat wraps for tight spots, and tabs that fold over a page.
-- **For AI, Siri and scripts.** An MCP server and a skill for Claude, ChatGPT and others, actions for Shortcuts and Siri, and a command line tool.
+![A spice rack set in labellink](docs/window.png)
 
-Everything stays on your computer. No account and no cloud.
+Type on the tape. Every set is kept.
+
+![Twelve numbered labels with QR codes](docs/numbered.png)
+
+Type `Box 1-12` for the whole set.
+
+![A cable label with a fold line](docs/cable.png)
+
+Cable labels that go on with the plugs attached.
+
+![Labels made from a table](docs/spreadsheet.png)
+
+Drop in a spreadsheet, a list or a photo of one.
+
+![Choosing which label prints next](docs/resume.png)
+
+Printer stopped? Pick the label that comes next.
+
+Everything stays on your computer. No account and no cloud. If you connect an AI app, it sees the labels you ask it about.
 
 ## Quick start
 
@@ -142,7 +149,7 @@ The tools explain themselves. The [skill](skills/labellink/SKILL.md) adds know-h
 
 ## Which printers
 
-Made for and tested on the **LW-600P** with 12 mm tape. Other widths (6, 9, 18 and 24 mm) use Epson's published dot counts but haven't been tried. Several other LabelWorks models speak a similar language; with one of them you can help: see below.
+Made for and tested on the **LW-600P** with 12 mm tape. Other widths (6, 9, 18 and 24 mm) use Epson's published dot counts but haven't been tried. Cable flags, wraps and page tabs are new and haven't been tried on real tape yet either. Several other LabelWorks models speak a similar language; with one of them you can help: see below.
 
 ### Have another printer? Add it
 

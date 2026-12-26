@@ -67,7 +67,7 @@ import SwiftUI
             doc.rows = [("TV", "6"), ("Lamp", "10"), ("Phone", "4")].map { LabelRow(values: ["Text": $0, "cable_mm": $1]) }
         case "tab": open("Tab"); rows(["Taxes", "Car"])
         case "typing": rows(["Freezer 1-20"])
-        case "set": open("Numbered"); doc.rows = (110...121).map { LabelRow(values: ["Text": "\($0)"]) }
+        case "set": open("Numbered"); doc.rows = (1...12).map { LabelRow(values: ["Text": "Box \($0)"]) }
         case "stopped":
             rows(["Salt", "Pepper", "Thyme", "Basil", "Cumin"])
             _ = try? service.submit(doc.job())
@@ -99,7 +99,7 @@ import SwiftUI
             }
             add("Text", ["Salt", "Pepper", "Thyme", "Basil", "Cumin"], days: 0.01, name: "Spice rack", pinned: true)
             add("Cable", ["TV", "Lamp", "Router"], days: 0.02)
-            add("Numbered", (110...121).map(String.init), days: 1)
+            add("Numbered", (1...12).map { "Box \($0)" }, days: 1)
             add("Folder", ["Taxes"], days: 2); add("Warning", ["Hot"], days: 40); add("Tab", ["2026"], days: 41); add("Barcode", ["A-0042"], days: 42)
             doc.open(l.list[0])
             doc.flush()
